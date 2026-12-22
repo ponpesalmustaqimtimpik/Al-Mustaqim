@@ -1,0 +1,506 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function authEmail() {
+      return ('email' in request.auth.token) && request.auth.token.email != null
+        ? request.auth.token.email
+        : '';
+    }
+
+    function hasUserDoc() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function getUserRole() {
+      return hasUserDoc() ? getUserData().get('role', '') : '';
+    }
+
+    function getLinkedStudentId() {
+      return hasUserDoc() ? getUserData().get('linkedStudentId', '') : '';
+    }
+
+    function isLinkedStudent(studentId) {
+      return isAuthenticated() &&
+        studentId is string &&
+        studentId != '' &&
+        getLinkedStudentId() == studentId;
+    }
+
+    function isUserActive() {
+      return !hasUserDoc() || getUserData().get('isActive', true) == true;
+    }
+
+    // Bootstrap Super Admin email (exact match only — no wildcard substring regexes)
+    function isBootstrapSuperAdmin() {
+      return isAuthenticated() &&
+        authEmail() == 'ponpesalmustaqimtimpik@gmail.com';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapSuperAdmin() || (
+        isAuthenticated() && isUserActive() && getUserRole() == 'SUPER_ADMIN'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrapSuperAdmin() || (
+        isAuthenticated() && isUserActive() && getUserRole() in ['SUPER_ADMIN', 'ADMIN']
+      );
+    }
+
+    function isTreasurer() {
+      return isAdmin() || (
+        isAuthenticated() && isUserActive() && getUserRole() in ['TREASURER', 'BENDAHARA']
+      );
+    }
+
+    function isPengurus() {
+      return isAuthenticated() && isUserActive() && getUserRole() in ['STUDENT_OFFICER', 'PENGURUS'];
+    }
+
+    function isDirector() {
+      return isAuthenticated() && isUserActive() && getUserRole() == 'DIRECTOR';
+    }
+
+    function isDapur() {
+      return isAuthenticated() && isUserActive() && getUserRole() == 'DAPUR';
+    }
+
+    function isTeacher() {
+      return isAdmin() || (
+        isAuthenticated() && isUserActive() && getUserRole() in ['TEACHER', 'GURU', 'STUDENT_OFFICER', 'PENGURUS']
+      );
+    }
+
+    function isStaff() {
+      return isBootstrapSuperAdmin() || (
+        isAuthenticated() && isUserActive() &&
+        getUserRole() in ['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'GURU', 'TREASURER', 'BENDAHARA', 'DIRECTOR', 'STUDENT_OFFICER', 'PENGURUS', 'DAPUR']
+      );
+    }
+
+    // Users collection:
+    // - Read: hanya pemilik akun sendiri, Admin, atau Staff/Pengurus terverifikasi (cegah enumerasi kredensial oleh Wali/Santri)
+    // - Create: Super Admin / Admin bebas; pengguna baru hanya boleh mendaftar diri sendiri dengan peran GUARDIAN / STUDENT
+    // - Update: Super Admin / Admin bebas; pemilik akun tidak boleh mengubah role, roleTitle, isActive, atau linkedStudentId
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin() || isStaff();
+      allow create: if isSuperAdmin() || isAdmin() || (
+        isOwner(userId) &&
+        (!('role' in request.resource.data) || request.resource.data.role in ['GUARDIAN', 'STUDENT']) &&
+        (!('roleTitle' in request.resource.data) || request.resource.data.roleTitle in ['Wali Santri', 'Santri']) &&
+        (!('isActive' in request.resource.data) || request.resource.data.isActive == true)
+      );
+      allow update: if isSuperAdmin() || isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'roleTitle', 'isActive', 'linkedStudentId'
+        ])
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // Students collection:
+    // - Read: Staff/Admin/Bendahara atau Wali/Santri yang tertaut langsung (cegah bocornya saldo/kontak/hash santri lain)
+    // - Write: hanya Staff/Admin/Bendahara; field keuangan hanya Admin/Bendahara
+    match /students/{studentId} {
+      allow read: if isAdmin() || isTreasurer() || isStaff() || isLinkedStudent(studentId);
+      allow create, delete: if isAdmin() || isStaff();
+      allow update: if isAdmin() || isTreasurer() || (
+        isStaff() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pocketMoneyBalance', 'debtAmount'])
+      );
+    }
+
+    // Pocket Money Transactions & Debt Reconciliation:
+    // - Read: Bendahara/Admin/Staff atau Wali/Santri pemilik studentId terkait
+    // - Write: hanya Bendahara / Admin dengan validasi status dan nominal >= 0
+    match /pocket_money_transactions/{transactionId} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(resource.data.get('studentId', ''));
+      allow create, update: if (isTreasurer() || isAdmin()) &&
+        request.resource.data.status in ['COMPLETED', 'PENDING_REPAYMENT', 'REPAID'] &&
+        request.resource.data.amount is int &&
+        request.resource.data.amount >= 0;
+      allow delete: if isTreasurer() || isAdmin();
+    }
+
+    // Pocket Money Audit Logs: hanya Bendahara / Admin yang memodifikasi; Staff/Admin/Bendahara membaca
+    match /pocket_money_audit_logs/{logId} {
+      allow read: if isTreasurer() || isAdmin() || isStaff();
+      allow create, update, delete: if isTreasurer() || isAdmin();
+    }
+
+    // Transaksi Keuangan (Specialized CRUD collection)
+    match /transaksi_keuangan/{txId} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTreasurer() || isAdmin();
+    }
+
+    // Santri mirror collection for cross-device sync
+    match /santri/{studentId} {
+      allow read: if isAdmin() || isTreasurer() || isStaff() || isLinkedStudent(studentId);
+      allow write: if isAdmin() || isStaff();
+    }
+
+    // Quran Hafalan Records: Teachers and Admins only for writes
+    match /hafalan_records/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTeacher() || isAdmin();
+    }
+
+    // Invoices and Financial Bills (Syahriyah):
+    // - Read: Bendahara/Admin/Staff atau Wali/Santri tertaut pada studentId tagihan
+    // - Write: hanya Bendahara dan Admin
+    match /invoices/{invoiceId} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTreasurer() || isAdmin();
+    }
+
+    // Leave Requests: hanya Pengurus & Admin yang dapat menerima/membaca/memverifikasi data pengajuan;
+    // Wali Santri, Santri, dan Pengurus hanya dapat mengirim pengajuan baru (create).
+    match /leave_requests/{requestId} {
+      allow read: if isPengurus() || isAdmin();
+      allow create: if isBootstrapSuperAdmin() || (
+        isAuthenticated() && isUserActive() &&
+        getUserRole() in ['GUARDIAN', 'STUDENT', 'STUDENT_OFFICER']
+      );
+      allow update, delete: if isPengurus() || isAdmin();
+    }
+
+    // Daily Student Attendance Records: Staff and Admins only for writes
+    match /attendance_records/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Congregational Prayer Attendance Records
+    match /jamaah_attendance/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Madrasah Diniyah Class Attendance Records
+    match /madin_attendance/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Formal School Attendance Records
+    match /school_attendance/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Legacy Absensi Madin collection
+    match /absensi_madin/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Pesantren Announcements: seluruh pengguna terautentikasi dapat membaca; tulis hanya Admin/Staff
+    match /announcements/{announcementId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isStaff();
+    }
+
+    // Student Discipline Violations: Staff and Admins
+    match /discipline_violations/{violationId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Student Discipline Achievements: Staff and Admins
+    match /discipline_achievements/{achievementId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Jadwal Piket & Ro'an Pesantren collection
+    match /piket_assignments/{assignmentId} {
+      allow read: if isAuthenticated();
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Payment Proofs collection:
+    // - Read: Bendahara/Admin/Staff atau Wali/Santri tertaut pada studentId
+    // - Create: Bendahara/Admin, atau Wali/Santri tertaut dengan nominal > 0 dan status wajib MENUNGGU_VERIFIKASI
+    // - Update/Delete: hanya Bendahara / Admin
+    match /payment_proofs/{id} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(resource.data.get('studentId', ''));
+      allow create: if isTreasurer() || isAdmin() || (
+        isAuthenticated() &&
+        request.resource.data.amount is int &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.get('status', 'MENUNGGU_VERIFIKASI') == 'MENUNGGU_VERIFIKASI' &&
+        (isStaff() || isLinkedStudent(request.resource.data.get('studentId', '')))
+      );
+      allow update, delete: if isTreasurer() || isAdmin();
+    }
+
+    // Master Data collections: Teachers, Kitab List, Madin Classes
+    match /teachers/{id} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isStaff();
+    }
+
+    match /kitab_list/{id} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isStaff();
+    }
+
+    match /madin_classes/{id} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isStaff();
+    }
+
+    // Weekly Attendance Archives & Takziran List
+    match /weekly_attendance_archives/{id} {
+      allow read: if isStaff() || isAdmin();
+      allow write: if isStaff() || isAdmin();
+    }
+
+    match /takziran_list/{id} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Operational Module collections
+    match /health_records/{id} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    match /laundry_items/{id} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    match /dorm_rooms/{id} {
+      allow read: if isAuthenticated();
+      allow write: if isStaff() || isAdmin();
+    }
+
+    match /madin_scores/{id} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTeacher() || isStaff() || isAdmin();
+    }
+
+    // Kas Operasional Pondok: rahasia internal pondok, hanya Bendahara / Admin / Staff
+    match /operational_expenses/{id} {
+      allow read: if isTreasurer() || isAdmin() || isStaff();
+      allow write: if isTreasurer() || isAdmin();
+    }
+
+    // Kartu RFID Santri: Bendahara/Admin/Staff atau Wali/Santri tertaut
+    match /rfid_cards/{id} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(id) || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTreasurer() || isAdmin() || isStaff();
+    }
+
+    // Kwitansi Digital: Bendahara/Admin/Staff atau Wali/Santri tertaut
+    match /receipts/{id} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTreasurer() || isAdmin();
+    }
+
+    // Mudik Bersama & Konsulat collections
+    match /consulate_regions/{id} {
+      allow read: if isAuthenticated();
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Armada Mudik: publik bagi pengguna terautentikasi untuk dipantau, namun hanya Staff/Admin (korlap bus) yang boleh mengubah telemetri GPS
+    match /mudik_fleets/{id} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isStaff() || isAdmin();
+    }
+
+    // Daftar Penumpang Mudik: hanya Staff/Admin yang boleh mengelola; Wali/Santri hanya membaca data santri tertaut
+    match /mudik_passengers/{id} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow create, update, delete: if isStaff() || isAdmin();
+    }
+
+    // Payment Gateway (Midtrans Snap & Core API) Transactions:
+    // - Read: Bendahara/Admin/Staff atau Wali/Santri tertaut pada studentId
+    // - Create: PENDING oleh Wali/Santri tertaut atau Staff/Bendahara/Admin; status selain PENDING hanya Bendahara/Admin/Backend Admin SDK
+    // - Update/Delete: hanya Bendahara/Admin/Backend Admin SDK
+    match /payment_gateway_transactions/{transactionId} {
+      allow read: if isTreasurer() || isAdmin() || isStaff() ||
+        isLinkedStudent(resource.data.get('studentId', ''));
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['orderId', 'invoiceId', 'studentId', 'grossAmount', 'status']) &&
+        request.resource.data.grossAmount is int &&
+        request.resource.data.grossAmount > 0 &&
+        request.resource.data.status in ['PENDING', 'SETTLEMENT', 'EXPIRE', 'CANCEL', 'FAILURE'] &&
+        (
+          isTreasurer() || isAdmin() || (
+            request.resource.data.status == 'PENDING' &&
+            (isStaff() || isLinkedStudent(request.resource.data.studentId))
+          )
+        );
+      allow update, delete: if isTreasurer() || isAdmin();
+    }
+
+    // Connected phones / devices registry for multi-phone Firestore sync
+    // Dokumen cluster_full_snapshot berisi cadangan penuh database pondok — hanya Admin/Staff/Bendahara
+    match /sync_devices/{deviceId} {
+      allow read: if isAdmin() || isTreasurer() || isStaff() ||
+        (isOwner(deviceId) && deviceId != 'cluster_full_snapshot');
+      allow write: if isAdmin() || isTreasurer() || isStaff() ||
+        (isOwner(deviceId) && deviceId != 'cluster_full_snapshot');
+    }
+
+    // Security & Activity Audit Logs
+    match /audit_logs/{logId} {
+      allow read: if isAdmin() || isTreasurer();
+      allow create: if isStaff() || isAdmin() || isTreasurer();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // Institution Settings: tarif bulanan hanya Bendahara/Admin; jadwal sholat boleh Staff/Admin/Bendahara
+    match /institution_settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if (
+        settingId == 'monthly_tariff' && (isTreasurer() || isAdmin())
+      ) || (
+        settingId != 'monthly_tariff' && (isStaff() || isAdmin() || isTreasurer())
+      );
+    }
+
+    // Perencanaan & Realisasi Belanja Dapur Santri (Mirror Legacy & Sinkronisasi Kas Operasional)
+    // Selaras dengan RBAC aplikasi: SUPER_ADMIN, ADMIN, TREASURER/BENDAHARA, DIRECTOR, STUDENT_OFFICER/PENGURUS, DAPUR
+    match /dapur_santri/{docId} {
+      allow read, write: if isAdmin() || isTreasurer() || isPengurus() || isDapur() || isDirector();
+    }
+
+    // Template Pesan WhatsApp Admin (Pengingat Tagihan, Saldo RFID Rendah, Persetujuan Izin)
+    // - Read: seluruh Staff / Admin / Bendahara yang menjalankan layanan notifikasi
+    // - Write: hanya Super Admin / Admin
+    match /wa_message_templates/{templateId} {
+      allow read: if isStaff() || isAdmin() || isTreasurer();
+      allow write: if isAdmin() || isSuperAdmin();
+    }
+
+    // Status Presensi Permanen Santri (Harian / Jamaah / Madin / Sekolah)
+    match /permanent_attendance_states/{docId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Pemberitahuan Kehadiran Absensi Per Santri Real-Time
+    // - Write (create/delete/ubah status): Pengurus (STUDENT_OFFICER), Guru (TEACHER), Admin, Super Admin
+    // - Read: Staff / Admin / Super Admin, atau Wali Santri / Santri sesuai linkedStudentId
+    // - Update isRead oleh Wali Santri tertaut diperbolehkan untuk menandai sudah dibaca
+    match /pesantren_data/al_mustaqim/attendance_notifications/{notificationId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow create, delete: if isTeacher() || isAdmin();
+      allow update: if isTeacher() || isAdmin() || (
+        (isStaff() || isLinkedStudent(resource.data.get('studentId', ''))) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+      );
+    }
+
+    // Buku Catatan Takziran & Kedisiplinan Santri Terpusat Real-Time
+    // - Write: Pengurus, Guru/Ustadz, Pengasuh (DIRECTOR), Admin, Super Admin
+    // - Read: Staff / Admin / Super Admin, atau Wali Santri / Santri sesuai linkedStudentId
+    match /pesantren_data/al_mustaqim/discipline_records/{recordId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow write: if isTeacher() || isDirector() || isAdmin();
+    }
+
+    // Pemberitahuan Rekap Takziran & Penyelesaian Pembinaan Santri Real-Time
+    // - Read: Staff / Admin / Super Admin, atau Wali Santri / Santri sesuai linkedStudentId
+    // - Create / Delete: Guru/Ustadz, Pengurus, Pengasuh (DIRECTOR), Admin, Super Admin
+    // - Update: Guru/Ustadz, Pengurus, Pengasuh, Admin, Super Admin, atau Staff/Wali Santri/Santri tertaut khusus menandai isRead
+    match /pesantren_data/al_mustaqim/discipline_notifications/{notificationId} {
+      allow read: if isStaff() || isAdmin() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow create, delete: if isTeacher() || isDirector() || isAdmin();
+      allow update: if isTeacher() || isDirector() || isAdmin() || (
+        (isStaff() || isLinkedStudent(resource.data.get('studentId', ''))) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+      );
+    }
+
+    // Perencanaan & Realisasi Belanja Dapur Santri di Namespace Cloud Bersama (pesantren_data/al_mustaqim/dapur_santri)
+    // - Read & Write: SUPER_ADMIN, ADMIN, TREASURER/BENDAHARA, STUDENT_OFFICER/PENGURUS, DIRECTOR, DAPUR
+    // - Wali Santri / Santri / Guru ditolak
+    match /pesantren_data/al_mustaqim/dapur_santri/{docId} {
+      allow read, write: if isAdmin() || isTreasurer() || isPengurus() || isDapur() || isDirector();
+    }
+
+    // Pemberitahuan Pengelolaan Uang Saku (Jatah Rutin Mingguan & Pembatasan Jajan) Real-Time
+    // - Read: Staff / Admin / Bendahara, atau Wali Santri / Santri tertaut pada studentId
+    // - Create / Delete: Admin, Bendahara, Pengurus
+    // - Update: Admin, Bendahara, Pengurus, atau Staff/Wali Santri tertaut khusus menandai isRead
+    match /pesantren_data/al_mustaqim/pocket_money_notifications/{notificationId} {
+      allow read: if isStaff() || isAdmin() || isTreasurer() || isLinkedStudent(resource.data.get('studentId', ''));
+      allow create, delete: if isAdmin() || isTreasurer() || isPengurus();
+      allow update: if isAdmin() || isTreasurer() || isPengurus() || (
+        (isStaff() || isLinkedStudent(resource.data.get('studentId', ''))) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+      );
+    }
+
+    // Mirror Template Pesan WhatsApp di Namespace Cloud Bersama (pesantren_data/al_mustaqim/wa_message_templates)
+    match /pesantren_data/al_mustaqim/wa_message_templates/{templateId} {
+      allow read: if isStaff() || isAdmin() || isTreasurer();
+      allow write: if isAdmin() || isSuperAdmin();
+    }
+
+    // Kebijakan Batas Jajan Mingguan & Harian Santri di Namespace Cloud Bersama (pesantren_data/al_mustaqim/pocket_money_policies)
+    match /pesantren_data/al_mustaqim/pocket_money_policies/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isTreasurer() || isPengurus();
+    }
+
+    // Batas Keluar Uang Saku Per Santri (ditetapkan Wali Santri untuk anak tertaut, Pengurus, Bendahara, atau Super Admin)
+    match /pesantren_data/al_mustaqim/student_pocket_money_limits/{studentId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isTreasurer() || isPengurus() || isLinkedStudent(studentId);
+    }
+
+    // Jadwal Piket Harian & Roan Akbar Mingguan di Namespace Cloud Bersama (pesantren_data/al_mustaqim/piket_schedules)
+    // - Read: seluruh pengguna terautentikasi (Pengurus, Ustadz, Wali, Santri)
+    // - Write: hanya Staff / Pengurus / Admin
+    match /pesantren_data/al_mustaqim/piket_schedules/{scheduleId} {
+      allow read: if isAuthenticated();
+      allow write: if isStaff() || isAdmin();
+    }
+
+    // Mirror Daftar Santri Aktif di Namespace Cloud Bersama (pesantren_data/al_mustaqim/students)
+    match /pesantren_data/al_mustaqim/students/{studentId} {
+      allow read: if isAdmin() || isTreasurer() || isStaff() || isLinkedStudent(studentId);
+      allow create, delete: if isAdmin() || isStaff();
+      allow update: if isAdmin() || isTreasurer() || (
+        isStaff() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pocketMoneyBalance', 'debtAmount'])
+      );
+    }
+
+    // Default deny untuk semua koleksi lain yang tidak didefinisikan secara eksplisit
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

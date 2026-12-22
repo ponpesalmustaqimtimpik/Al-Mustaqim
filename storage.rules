@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Hanya izinkan format gambar raster aman (JPEG/PNG/WEBP) <= 2 MB; tolak SVG/script/binary
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    // Foto profil santri: hanya pengguna terautentikasi, khusus file gambar raster aman <= 2 MB
+    match /students/{studentId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidImageUpload();
+      allow delete: if false;
+    }
+
+    // Bukti transfer pembayaran wali santri: append-only (hanya create, tidak boleh timpa/hapus bukti yang sudah diunggah)
+    match /payment_proofs/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidImageUpload();
+      allow update, delete: if false;
+    }
+
+    // Nota belanja operasional Dapur Santri: hanya gambar raster aman <= 2 MB, append-only
+    match /dapur_receipts/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidImageUpload();
+      allow update, delete: if false;
+    }
+
+    // Tutup seluruh path lain secara default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,331 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile with role and contact information",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string" },
+        "linkedStudentId": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "email", "name", "role"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Santri profile with NIS, class, dormitory room, pocket money balance, debt amount, and guardian details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nis": { "type": "string" },
+        "fullName": { "type": "string" },
+        "className": { "type": "string" },
+        "roomName": { "type": "string" },
+        "guardianId": { "type": "string" },
+        "guardianName": { "type": "string" },
+        "guardianPhone": { "type": "string" },
+        "currentJuz": { "type": "number" },
+        "pocketMoneyBalance": { "type": "integer" },
+        "debtAmount": { "type": "integer" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "nis", "fullName", "className", "roomName", "status"]
+    },
+    "PocketMoneyTransaction": {
+      "title": "PocketMoneyTransaction",
+      "description": "Student pocket money deposit, withdrawal, and atomic debt reconciliation record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "type": { "type": "string" },
+        "amount": { "type": "integer" },
+        "categoryPurpose": { "type": "string" },
+        "date": { "type": "string" },
+        "referenceNo": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "notes": { "type": "string" },
+        "cycleNumber": { "type": "integer" },
+        "isArchivedDepleted": { "type": "boolean" },
+        "status": { "type": "string" },
+        "debtAmount": { "type": "integer" },
+        "repaidAmount": { "type": "integer" },
+        "repaidAt": { "type": "string" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "studentId", "type", "amount", "status"]
+    },
+    "HafalanRecord": {
+      "title": "HafalanRecord",
+      "description": "Record of student Quran recitation setoran",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "surahName": { "type": "string" },
+        "surahNumber": { "type": "integer" },
+        "ayatStart": { "type": "integer" },
+        "ayatEnd": { "type": "integer" },
+        "juzNumber": { "type": "integer" },
+        "kelancaran": { "type": "string" },
+        "tajwidScore": { "type": "string" },
+        "status": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "studentId", "surahName", "ayatStart", "ayatEnd", "status"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Pesantren bill or syahriah invoice",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "guardianName": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "integer" },
+        "paidAmount": { "type": "integer" },
+        "dueDate": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "invoiceNumber", "studentId", "title", "amount", "status"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Student leave permit request",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "leaveType": { "type": "string" },
+        "reason": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "studentId", "studentName", "leaveType", "status"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily student attendance record for halaqah, jamaah prayer, or dormitory",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "sessionName": { "type": "string" },
+        "status": { "type": "string" },
+        "date": { "type": "string" },
+        "notes": { "type": "string" },
+        "syncedAt": { "type": "integer" }
+      },
+      "required": ["id", "studentId", "studentName", "sessionName", "status", "date"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Pesantren announcements and academic notices for santri and guardians",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "date": { "type": "string" },
+        "author": { "type": "string" },
+        "category": { "type": "string" },
+        "isImportant": { "type": "boolean" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "title", "content", "date", "author", "category"]
+    },
+    "DisciplineViolation": {
+      "title": "DisciplineViolation",
+      "description": "Student discipline violation records and sanctions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "violationTitle": { "type": "string" },
+        "severity": { "type": "string" },
+        "points": { "type": "integer" },
+        "sanction": { "type": "string" },
+        "date": { "type": "string" },
+        "reportedBy": { "type": "string" },
+        "status": { "type": "string" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "studentId", "violationTitle", "points", "sanction", "date", "reportedBy"]
+    },
+    "DisciplineAchievement": {
+      "title": "DisciplineAchievement",
+      "description": "Student positive achievement and merit reward records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "achievementTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "rewardPoints": { "type": "integer" },
+        "date": { "type": "string" },
+        "awardedBy": { "type": "string" },
+        "notes": { "type": "string" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "studentId", "achievementTitle", "rewardPoints", "date", "awardedBy"]
+    },
+    "PaymentGatewayTransaction": {
+      "title": "PaymentGatewayTransaction",
+      "description": "Midtrans Snap/Core API payment gateway order and reconciliation record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderId": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "grossAmount": { "type": "integer" },
+        "channel": { "type": "string" },
+        "provider": { "type": "string" },
+        "snapToken": { "type": "string" },
+        "redirectUrl": { "type": "string" },
+        "qrStringOrUrl": { "type": "string" },
+        "vaNumber": { "type": "string" },
+        "status": { "type": "string" },
+        "paymentTypeRaw": { "type": "string" },
+        "isSandbox": { "type": "boolean" },
+        "isReconciled": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "orderId", "invoiceId", "studentId", "grossAmount", "status"]
+    },
+    "MudikFleet": {
+      "title": "MudikFleet",
+      "description": "Mudik bus armada schedule and real-time GPS location telemetry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "consulateId": { "type": "string" },
+        "namaArmada": { "type": "string" },
+        "kapasitasKursi": { "type": "integer" },
+        "namaSopir": { "type": "string" },
+        "kontakSopir": { "type": "string" },
+        "titikTurunAkhir": { "type": "string" },
+        "statusKeberangkatan": { "type": "string" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "headingDeg": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "currentCheckpoint": { "type": "string" },
+        "isGpsLive": { "type": "boolean" },
+        "gpsUpdatedAt": { "type": "integer" },
+        "trackedByUser": { "type": "string" }
+      },
+      "required": ["id", "consulateId", "namaArmada", "namaSopir", "titikTurunAkhir"]
+    },
+    "DisciplineNotification": {
+      "title": "DisciplineNotification",
+      "description": "Real-time takziran absence recap and pembinaan completion notification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "nis": { "type": "string" },
+        "studentName": { "type": "string" },
+        "className": { "type": "string" },
+        "eventType": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "activitySummary": { "type": "string" },
+        "activeViolationCount": { "type": "integer" },
+        "completedCount": { "type": "integer" },
+        "points": { "type": "integer" },
+        "statusLabel": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "recordedByRole": { "type": "string" },
+        "date": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "recordedAtMillis": { "type": "integer" }
+      },
+      "required": ["id", "studentId", "eventType", "title", "isRead"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profiles"
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Santri records"
+    },
+    "/pocket_money_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PocketMoneyTransaction" },
+      "description": "Pocket money transactions and PENDING_REPAYMENT / REPAID debt records"
+    },
+    "/hafalan_records/{recordId}": {
+      "schema": { "$ref": "#/entities/HafalanRecord" },
+      "description": "Quran setoran records"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Pesantren invoices and syahriah bills"
+    },
+    "/leave_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Student leave permission requests"
+    },
+    "/attendance_records/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily student attendance records"
+    },
+    "/jamaah_attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Congregational prayer attendance records"
+    },
+    "/madin_attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Madrasah Diniyah class attendance records"
+    },
+    "/school_attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Formal school attendance records"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Pesantren announcements and academic notices"
+    },
+    "/discipline_violations/{violationId}": {
+      "schema": { "$ref": "#/entities/DisciplineViolation" },
+      "description": "Student discipline violation records"
+    },
+    "/discipline_achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/DisciplineAchievement" },
+      "description": "Student achievement and merit reward records"
+    },
+    "/pesantren_data/al_mustaqim/discipline_notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/DisciplineNotification" },
+      "description": "Shared real-time takziran and pembinaan completion notifications"
+    },
+    "/payment_gateway_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PaymentGatewayTransaction" },
+      "description": "Midtrans payment gateway checkout orders and live settlement statuses"
+    },
+    "/mudik_fleets/{fleetId}": {
+      "schema": { "$ref": "#/entities/MudikFleet" },
+      "description": "Mudik fleet buses and real-time GPS telemetry"
+    }
+  }
+}
