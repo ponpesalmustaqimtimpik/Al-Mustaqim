@@ -1353,6 +1353,7 @@ class PocketMoneyLogicTest {
 
     @Test
     fun auditLogOnDepositWithActiveDebt_recordsDebtAdjustedNewBalanceAndActualActorRole() = runTest {
+        repository.loginWithCredentials("widodo", "135790") // Sesi Super Admin terautentikasi (default sesi baru = tamu tanpa privilege)
         repository.switchUserByRole(UserRole.TREASURER)
         // Buat hutang Rp 20.000 saat saldo Rp 0
         repository.withdrawPocketMoney(
@@ -1381,6 +1382,7 @@ class PocketMoneyLogicTest {
 
     @Test
     fun pocketMoneyViewModel_withdrawZeroOrNegativeAmount_isRejectedWithoutMutatingBalance() = runTest {
+        repository.loginWithCredentials("widodo", "135790") // Sesi Super Admin terautentikasi (default sesi baru = tamu tanpa privilege)
         repository.switchUserByRole(UserRole.TREASURER)
         repository.topUpPocketMoneyViaDana(testStudentId, 100_000L, "Bendahara")
         val uiState = MutableStateFlow(SimpUiState())

@@ -161,6 +161,8 @@ class ProductionSecurityReadinessTest {
     fun roleBasedAccess_revokesDisallowedRoutesImmediatelyWhenRoleChanges() {
         // 1. Pindah peran via RoleSwitcherDialog / Uji Role (SUPER_ADMIN -> GUARDIAN) langsung mencabut tab admin
         val repo1 = com.example.data.repository.SimpRepository()
+        // Sesi default kini profil tamu tanpa privilege; skenario ini membutuhkan Super Admin terautentikasi.
+        repo1.loginWithCredentials("widodo", "135790")
         val vm1 = com.example.ui.SimpViewModel(repository = repo1)
         vm1.setTab(com.example.ui.MainNavigationTab.SUPER_ADMIN_USER_MANAGEMENT)
         assertTrue(vm1.uiState.value.currentTab == com.example.ui.MainNavigationTab.SUPER_ADMIN_USER_MANAGEMENT)
@@ -177,6 +179,7 @@ class ProductionSecurityReadinessTest {
 
         // 2. Ubah peran akun aktif di SuperAdminUserManagementScreen (SUPER_ADMIN -> TEACHER) saat di DAPUR_SANTRI
         val repo2 = com.example.data.repository.SimpRepository()
+        repo2.loginWithCredentials("widodo", "135790")
         val vm2 = com.example.ui.SimpViewModel(repository = repo2)
         val activeSuperAdmin = vm2.currentUser.value
         vm2.setTab(com.example.ui.MainNavigationTab.DAPUR_SANTRI)
