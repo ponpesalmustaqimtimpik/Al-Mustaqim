@@ -1,8 +1,12 @@
 package com.example.data.repository
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.example.data.model.*
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -31,14 +35,15 @@ import java.util.*
  * - Pemformatan pesan notifikasi WhatsApp resmi ber-Kop Surat Pesantren
  */
 class PpdbRepository(
-    private val context: Context,
+    context: Context,
     customFirestore: FirebaseFirestore? = null
 ) {
+    private val appContext: Context = context.applicationContext
     private val firestore: FirebaseFirestore? by lazy {
         customFirestore ?: runCatching { FirebaseFirestore.getInstance() }.getOrNull()
     }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val prefs = context.getSharedPreferences("ppdb_storage_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences = createProtectedPrefs(appContext)
 
     private val _applicants = MutableStateFlow<List<PpdbApplicant>>(emptyList())
     val applicants: StateFlow<List<PpdbApplicant>> = _applicants.asStateFlow()
@@ -317,10 +322,10 @@ class PpdbRepository(
         sourceUri: Uri
     ): String = withContext(Dispatchers.IO) {
         try {
-            val docsDir = File(context.filesDir, "ppdb_documents/$applicantId").apply {
+            val docsDir = File(appContext.filesDir, "ppdb_documents/$applicantId").apply {
                 if (!exists()) mkdirs()
             }
-            val mimeType = context.contentResolver.getType(sourceUri)
+            val mimeType = appContext.contentResolver.getType(sourceUri)
             val extension = when {
                 mimeType?.contains("pdf") == true -> "pdf"
                 mimeType?.contains("png") == true -> "png"
@@ -329,7 +334,7 @@ class PpdbRepository(
             }
             val destFile = File(docsDir, "${docType.code}_${System.currentTimeMillis()}.$extension")
 
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
                 FileOutputStream(destFile).use { output ->
                     input.copyTo(output)
                 }
@@ -749,17 +754,17 @@ class PpdbRepository(
                 examinerNotes = "Hafalan lancar 2 Juz mutqin, makhraj fasih, motivasi sangat tinggi.",
                 registrationFeePaid = true,
                 downPaymentPaid = 2_500_000L,
-                hasKk = true,
-                hasAkta = true,
-                hasIjazahOrSkl = true,
-                hasPhoto = true,
-                hasSuratSehat = true,
-                kkUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_001/kk_sample.jpg",
-                aktaUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_001/akta_sample.jpg",
-                photoUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_001/foto_sample.jpg",
-                ijazahOrSklUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_001/ijazah_sample.jpg",
-                suratSehatUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_001/sehat_sample.jpg",
-                sertifikatOrSktmUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_001/sertifikat_tahfidz_sample.jpg",
+                hasKk = false,
+                hasAkta = false,
+                hasIjazahOrSkl = false,
+                hasPhoto = false,
+                hasSuratSehat = false,
+                kkUri = "",
+                aktaUri = "",
+                photoUri = "",
+                ijazahOrSklUri = "",
+                suratSehatUri = "",
+                sertifikatOrSktmUri = "",
                 registeredAt = "15 Jan 2026"
             ),
             PpdbApplicant(
@@ -787,15 +792,15 @@ class PpdbRepository(
                 testLocation = "Gedung Putri MTsT Al-Mustaqim",
                 registrationFeePaid = true,
                 downPaymentPaid = 0L,
-                hasKk = true,
-                hasAkta = true,
-                hasPhoto = true,
-                hasSuratSehat = true,
+                hasKk = false,
+                hasAkta = false,
+                hasPhoto = false,
+                hasSuratSehat = false,
                 hasIjazahOrSkl = false,
-                kkUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_002/kk_sample.jpg",
-                aktaUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_002/akta_sample.jpg",
-                photoUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_002/foto_sample.jpg",
-                suratSehatUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_002/sehat_sample.jpg",
+                kkUri = "",
+                aktaUri = "",
+                photoUri = "",
+                suratSehatUri = "",
                 registeredAt = "02 Feb 2026"
             ),
             PpdbApplicant(
@@ -819,13 +824,13 @@ class PpdbRepository(
                 fullAddress = "Jl. Karanggede - Susukan Km. 3, Boyolali",
                 status = PpdbStatus.TERVERIFIKASI,
                 registrationFeePaid = true,
-                hasKk = true,
-                hasAkta = true,
-                hasPhoto = true,
+                hasKk = false,
+                hasAkta = false,
+                hasPhoto = false,
                 hasSuratSehat = false,
                 hasIjazahOrSkl = false,
-                kkUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_003/kk_sample.jpg",
-                aktaUri = "file:///data/user/0/com.aistudio.simpalmustaqim.kmpzqt/files/ppdb_documents/ppdb_app_003/akta_sample.jpg",
+                kkUri = "",
+                aktaUri = "",
                 registeredAt = "18 Feb 2026"
             ),
             PpdbApplicant(
@@ -861,7 +866,28 @@ class PpdbRepository(
 
     companion object {
         private const val TAG = "PpdbRepository"
+        private const val PREFS_NAME = "ppdb_storage_prefs"
+        private const val ENCRYPTED_PREFS_NAME = "ppdb_storage_encrypted_prefs"
         private const val KEY_APPLICANTS_JSON = "key_ppdb_applicants_json"
+
+        private fun createProtectedPrefs(context: Context): SharedPreferences {
+            return runCatching {
+                val masterKey = MasterKey.Builder(context.applicationContext)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    context.applicationContext,
+                    ENCRYPTED_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "EncryptedSharedPreferences tidak tersedia, memakai penyimpanan privat lokal sementara", err)
+            }.getOrElse {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            }
+        }
 
         val officialFeeItems = listOf(
             PpdbFeeItem(
@@ -994,6 +1020,8 @@ class PpdbRepository(
             )
         )
 
+        // Safe: PpdbRepository only stores context.applicationContext (never an Activity/Fragment context).
+        @SuppressLint("StaticFieldLeak")
         @Volatile
         private var INSTANCE: PpdbRepository? = null
 

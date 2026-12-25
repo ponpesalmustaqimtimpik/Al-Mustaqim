@@ -592,7 +592,7 @@ fun DisciplinePointScreen(
                             ScoreComponentItem(
                                 title = "1. Presensi Madin (30%)",
                                 score = currentScore.attendanceScore,
-                                weightText = "Kontribusi: ${(currentScore.attendanceScore * 0.30).let { String.format("%.1f", it) }} Pts",
+                                weightText = "Kontribusi: ${(currentScore.attendanceScore * 0.30).let { String.format(Locale.US, "%.1f", it) }} Pts",
                                 color = EmeraldPrimary
                             )
 
@@ -600,7 +600,7 @@ fun DisciplinePointScreen(
                             ScoreComponentItem(
                                 title = "2. Shalat Jamaah & Kegiatan Pondok (25%)",
                                 score = currentScore.jamaahScore,
-                                weightText = "Kontribusi: ${(currentScore.jamaahScore * 0.25).let { String.format("%.1f", it) }} Pts",
+                                weightText = "Kontribusi: ${(currentScore.jamaahScore * 0.25).let { String.format(Locale.US, "%.1f", it) }} Pts",
                                 color = Color(0xFF2563EB)
                             )
 
@@ -608,7 +608,7 @@ fun DisciplinePointScreen(
                             ScoreComponentItem(
                                 title = "3. Hafalan & Setoran Tahfidz (20%)",
                                 score = currentScore.hafalanScore,
-                                weightText = "Kontribusi: ${(currentScore.hafalanScore * 0.20).let { String.format("%.1f", it) }} Pts",
+                                weightText = "Kontribusi: ${(currentScore.hafalanScore * 0.20).let { String.format(Locale.US, "%.1f", it) }} Pts",
                                 color = Color(0xFFD97706)
                             )
 
@@ -616,7 +616,7 @@ fun DisciplinePointScreen(
                             ScoreComponentItem(
                                 title = "4. Kedisiplinan & Ketertiban (25%)",
                                 score = currentScore.disciplineScore,
-                                weightText = "Poin Pelanggaran: $totalPoints • Kontribusi: ${(currentScore.disciplineScore * 0.25).let { String.format("%.1f", it) }} Pts",
+                                weightText = "Poin Pelanggaran: $totalPoints • Kontribusi: ${(currentScore.disciplineScore * 0.25).let { String.format(Locale.US, "%.1f", it) }} Pts",
                                 color = Color(0xFF7C3AED)
                             )
 

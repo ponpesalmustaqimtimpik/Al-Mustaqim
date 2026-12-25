@@ -6,6 +6,45 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    // Catatan arsitektur: proyek ini menggunakan named Firestore database sehingga aturan Storage
+    // tidak memanggil firestore.get() ke (default). Gunakan custom claims `role`/`linkedStudentId`
+    // pada Firebase Auth token serta metadata `uploadedBy` saat upload dari client/backend.
+    function hasRole(roles) {
+      return isAuthenticated() &&
+        ('role' in request.auth.token) &&
+        request.auth.token.role in roles;
+    }
+
+    function isPrivilegedStaff() {
+      return hasRole(['SUPER_ADMIN', 'ADMIN', 'TREASURER', 'BENDAHARA', 'TEACHER', 'GURU', 'STUDENT_OFFICER', 'PENGURUS', 'DIRECTOR']);
+    }
+
+    function isFinanceOrAdmin() {
+      return hasRole(['SUPER_ADMIN', 'ADMIN', 'TREASURER', 'BENDAHARA']);
+    }
+
+    function isDapurOrAdmin() {
+      return hasRole(['SUPER_ADMIN', 'ADMIN', 'TREASURER', 'BENDAHARA', 'STUDENT_OFFICER', 'PENGURUS', 'DAPUR', 'DIRECTOR']);
+    }
+
+    function isLinkedStudentClaim(studentId) {
+      return isAuthenticated() &&
+        ('linkedStudentId' in request.auth.token) &&
+        request.auth.token.linkedStudentId == studentId;
+    }
+
+    function isUploader() {
+      return isAuthenticated() &&
+        resource != null &&
+        resource.metadata != null &&
+        resource.metadata.uploadedBy == request.auth.uid;
+    }
+
+    function stampsUploader() {
+      return request.resource.metadata != null &&
+        request.resource.metadata.uploadedBy == request.auth.uid;
+    }
+
     // Hanya izinkan format gambar raster aman (JPEG/PNG/WEBP) <= 2 MB; tolak SVG/script/binary
     function isValidImageUpload() {
       return request.resource != null &&
@@ -15,24 +54,26 @@ service firebase.storage {
         request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
     }
 
-    // Foto profil santri: hanya pengguna terautentikasi, khusus file gambar raster aman <= 2 MB
+    // Foto profil santri: dibatasi untuk staf atau wali/santri pemilik studentId / pengunggah
     match /students/{studentId}/{fileName} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidImageUpload();
+      allow read: if isPrivilegedStaff() || isLinkedStudentClaim(studentId) || isUploader();
+      allow create, update: if isValidImageUpload() &&
+        stampsUploader() &&
+        (isPrivilegedStaff() || isLinkedStudentClaim(studentId));
       allow delete: if false;
     }
 
-    // Bukti transfer pembayaran wali santri: append-only (hanya create, tidak boleh timpa/hapus bukti yang sudah diunggah)
+    // Bukti transfer pembayaran wali santri: append-only, baca hanya Bendahara/Admin atau pengunggah
     match /payment_proofs/{allPaths=**} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidImageUpload();
+      allow read: if isFinanceOrAdmin() || isUploader();
+      allow create: if isAuthenticated() && isValidImageUpload() && stampsUploader();
       allow update, delete: if false;
     }
 
-    // Nota belanja operasional Dapur Santri: hanya gambar raster aman <= 2 MB, append-only
+    // Nota belanja operasional Dapur Santri: append-only, hanya peran Dapur/Pengurus/Bendahara/Admin
     match /dapur_receipts/{allPaths=**} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidImageUpload();
+      allow read: if isDapurOrAdmin() || isUploader();
+      allow create: if isDapurOrAdmin() && isValidImageUpload() && stampsUploader();
       allow update, delete: if false;
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.StudentActivityScore
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldPrimary
+import java.util.Locale
 
 enum class ScoreDistributionTier(
     val label: String,
@@ -292,7 +293,7 @@ fun ActivityScoreDistributionChartCard(
                                         .background(tier.color)
                                 )
                                 Text(
-                                    text = "${String.format("%.0f", pct)}%",
+                                    text = "${String.format(Locale.US, "%.0f", pct)}%",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = tier.color

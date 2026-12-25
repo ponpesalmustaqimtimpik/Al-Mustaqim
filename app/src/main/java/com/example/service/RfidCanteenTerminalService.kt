@@ -58,7 +58,7 @@ class RfidCanteenTerminalService(
      */
     fun parseNfcTagUid(tagBytes: ByteArray?): String {
         if (tagBytes == null || tagBytes.isEmpty()) return ""
-        return tagBytes.joinToString(":") { String.format("%02X", it) }
+        return tagBytes.joinToString(":") { String.format(Locale.ROOT, "%02X", it) }
     }
 
     /**

@@ -5,6 +5,7 @@ import android.content.Context
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.os.Bundle
+import java.util.Locale
 
 data class NfcHardwareStatus(
     val isSupported: Boolean,
@@ -60,7 +61,7 @@ object NfcReaderHelper {
                     val idBytes = tag?.id
                     if (idBytes != null && idBytes.isNotEmpty()) {
                         val hexUid = idBytes.joinToString(":") { byte ->
-                            String.format("%02X", byte)
+                            String.format(Locale.ROOT, "%02X", byte)
                         }
                         activity.runOnUiThread {
                             onTagRead(hexUid)

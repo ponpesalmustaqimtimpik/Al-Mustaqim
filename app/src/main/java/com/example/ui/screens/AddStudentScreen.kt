@@ -49,6 +49,7 @@ import com.example.data.repository.SimpRepository
 import com.example.ui.components.SchoolInfaqOptionSelector
 import com.example.ui.components.UnifiedPhotoPickerCard
 import com.example.ui.theme.*
+import com.example.util.PasswordHasher
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -92,16 +93,15 @@ fun AddStudentScreen(
     var guardianPhone by remember { mutableStateOf("") }
     var photoUri by rememberSaveable { mutableStateOf("") }
 
-    // Kredensial Akun Login Santri & Wali Santri (Otomatis Dibuat Sistem)
     var studentUsername by remember { mutableStateOf("") }
-    var studentPassword by remember { mutableStateOf("") }
+    var studentPassword by remember { mutableStateOf(PasswordHasher.generateSecurePassword(10)) }
     var guardianUsername by remember { mutableStateOf("") }
-    var guardianPassword by remember { mutableStateOf("") }
+    var guardianPassword by remember { mutableStateOf(PasswordHasher.generateSecurePassword(10)) }
     var isManualCredentialEdit by remember { mutableStateOf(false) }
     var showGuardianPassword by remember { mutableStateOf(false) }
     var showStudentPassword by remember { mutableStateOf(false) }
 
-    // Efek otomatis: Membuat User & Password untuk Wali Santri dan Santri secara otomatis saat data diinput
+    // Efek otomatis: Membuat username otomatis saat nama diinput; kata sandi dibuat acak dan tidak diturunkan dari nama.
     LaunchedEffect(fullName, nickName, guardianName, nis, isManualCredentialEdit) {
         if (!isManualCredentialEdit) {
             val studentSlug = (nickName.ifBlank { fullName.trim().split(" ").firstOrNull() ?: "" })
@@ -110,9 +110,7 @@ fun AddStudentScreen(
                 .ifBlank { "santri" }
 
             studentUsername = "santri.$studentSlug"
-            studentPassword = "${studentSlug}123"
             guardianUsername = "wali.$studentSlug"
-            guardianPassword = "${studentSlug}123"
         }
     }
 
@@ -923,7 +921,7 @@ fun AddStudentScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(text = "Sandi Wali", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text(
-                                                text = if (showGuardianPassword) guardianPassword.ifBlank { "${currentStudentSlug}123" } else "••••••••",
+                                                text = if (showGuardianPassword) guardianPassword else "••••••••",
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp,
                                                 color = MaterialTheme.colorScheme.onSurface,
@@ -943,7 +941,7 @@ fun AddStudentScreen(
                                             }
                                             IconButton(
                                                 onClick = {
-                                                    val clip = ClipData.newPlainText("Sandi Wali", guardianPassword.ifBlank { "${currentStudentSlug}123" })
+                                                    val clip = ClipData.newPlainText("Sandi Wali", guardianPassword)
                                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                     cm?.setPrimaryClip(clip)
                                                     Toast.makeText(context, "Password Wali disalin", Toast.LENGTH_SHORT).show()
@@ -998,7 +996,7 @@ fun AddStudentScreen(
                             OutlinedButton(
                                 onClick = {
                                     val finalGrdUser = guardianUsername.ifBlank { "wali.$currentStudentSlug" }
-                                    val finalGrdPass = guardianPassword.ifBlank { "${currentStudentSlug}123" }
+                                    val finalGrdPass = guardianPassword.ifBlank { PasswordHasher.generateSecurePassword(10) }
                                     val stName = fullName.ifBlank { "Ananda Santri" }
                                     val waMessage = buildString {
                                         append("Assalamu'alaikum Warahmatullahi Wabarakatuh.\n\n")
@@ -1136,7 +1134,7 @@ fun AddStudentScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(text = "Sandi Santri", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text(
-                                                text = if (showStudentPassword) studentPassword.ifBlank { "${currentStudentSlug}123" } else "••••••••",
+                                                text = if (showStudentPassword) studentPassword else "••••••••",
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp,
                                                 color = MaterialTheme.colorScheme.onSurface,
@@ -1156,7 +1154,7 @@ fun AddStudentScreen(
                                             }
                                             IconButton(
                                                 onClick = {
-                                                    val clip = ClipData.newPlainText("Sandi Santri", studentPassword.ifBlank { "${currentStudentSlug}123" })
+                                                    val clip = ClipData.newPlainText("Sandi Santri", studentPassword)
                                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                                     cm?.setPrimaryClip(clip)
                                                     Toast.makeText(context, "Password Santri disalin", Toast.LENGTH_SHORT).show()
@@ -1229,7 +1227,7 @@ fun AddStudentScreen(
                                         isManualCredentialEdit = true
                                     },
                                     label = { Text("Password Wali") },
-                                    placeholder = { Text("${currentStudentSlug}135") },
+                                    placeholder = { Text("Min. 8 karakter acak") },
                                     singleLine = true,
                                     modifier = Modifier
                                         .weight(1f)
@@ -1260,7 +1258,7 @@ fun AddStudentScreen(
                                         isManualCredentialEdit = true
                                     },
                                     label = { Text("Password Santri") },
-                                    placeholder = { Text("${currentStudentSlug}135") },
+                                    placeholder = { Text("Min. 8 karakter acak") },
                                     singleLine = true,
                                     modifier = Modifier
                                         .weight(1f)
@@ -1273,9 +1271,9 @@ fun AddStudentScreen(
                                 onClick = {
                                     isManualCredentialEdit = false
                                     studentUsername = "santri.$currentStudentSlug"
-                                    studentPassword = "${currentStudentSlug}135"
+                                    studentPassword = PasswordHasher.generateSecurePassword(10)
                                     guardianUsername = "wali.$currentStudentSlug"
-                                    guardianPassword = "${currentStudentSlug}135"
+                                    guardianPassword = PasswordHasher.generateSecurePassword(10)
                                 },
                                 modifier = Modifier.align(Alignment.End)
                             ) {
@@ -1405,9 +1403,9 @@ fun AddStudentScreen(
                             val newStudentId = "san_" + UUID.randomUUID().toString().take(6)
                             val newGuardianId = "usr_guardian_" + UUID.randomUUID().toString().take(6)
                             val resolvedStudentUser = studentUsername.trim().ifBlank { "santri.$slug" }
-                            val resolvedStudentPass = studentPassword.trim().ifBlank { "${slug}135" }
+                            val resolvedStudentPass = studentPassword.trim().ifBlank { PasswordHasher.generateSecurePassword(10) }
                             val resolvedGuardianUser = guardianUsername.trim().ifBlank { "wali.$slug" }
-                            val resolvedGuardianPass = guardianPassword.trim().ifBlank { "${slug}135" }
+                            val resolvedGuardianPass = guardianPassword.trim().ifBlank { PasswordHasher.generateSecurePassword(10) }
                             val resolvedClassId = com.example.data.repository.SimpRepository.resolveClassIdFromName(trimmedClass)
                             val matchedRoom = dormRooms.firstOrNull { it.namaKamar.equals(trimmedRoom, ignoreCase = true) }
                             val resolvedRoomId = matchedRoom?.id ?: ""

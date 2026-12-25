@@ -203,7 +203,7 @@ class GeminiPesantrenService {
 
             Data Kehadiran:
             - Nama Santri: $studentName
-            - Persentase Kehadiran: ${String.format("%.1f", attendancePercent)}%
+            - Persentase Kehadiran: ${String.format(Locale.US, "%.1f", attendancePercent)}%
             - Sakit: $sickCount hari
             - Izin: $permitCount hari
             - Alpa: $alphaCount hari
@@ -275,7 +275,7 @@ class GeminiPesantrenService {
             - Tagihan Belum Lunas: ${snapshot.unpaidInvoicesCount} tagihan (${snapshot.overdueInvoicesCount} mendekati/lewat jatuh tempo)
             - Pemasukan Terkumpul: Rp ${snapshot.totalPaidAmount}
             - Total Piutang / Tunggakan: Rp ${snapshot.totalUnpaidAmount}
-            - Tingkat Kolektibilitas: ${String.format("%.1f", collectionRate)}%
+            - Tingkat Kolektibilitas: ${String.format(Locale.US, "%.1f", collectionRate)}%
             - Saldo Bersih Uang Saku / Tabungan Santri: Rp ${snapshot.pocketMoneyNetBalance}
             - Jumlah Mutasi Uang Saku Tercatat: ${snapshot.recentTransactionsCount} transaksi
 
@@ -310,8 +310,8 @@ class GeminiPesantrenService {
             Metrik Real-Time:
             - Total Santri: ${snapshot.totalStudents} (${snapshot.putraCount} Santriwan, ${snapshot.putriCount} Santriwati)
             - Total Setoran Tercatat: ${snapshot.totalHafalanRecords}
-            - Setoran Lulus/Disetujui: ${snapshot.approvedHafalanCount} (${String.format("%.1f", approvalRate)}%)
-            - Rata-rata Juz Santri Saat Ini: ${String.format("%.1f", snapshot.averageCurrentJuz)} Juz
+            - Setoran Lulus/Disetujui: ${snapshot.approvedHafalanCount} (${String.format(Locale.US, "%.1f", approvalRate)}%)
+            - Rata-rata Juz Santri Saat Ini: ${String.format(Locale.US, "%.1f", snapshot.averageCurrentJuz)} Juz
 
             Sampel Progres Santri:
             ${topTahfidzSummaries.take(15).joinToString("\n").ifBlank { "- Belum ada data rincian setoran santri." }}
@@ -455,7 +455,7 @@ class GeminiPesantrenService {
         - Keuangan Tagihan: ${s.totalInvoices} tagihan | ${s.unpaidInvoicesCount} belum lunas (${s.overdueInvoicesCount} mendesak/jatuh tempo)
         - Kas Syahriah Terkumpul: Rp ${s.totalPaidAmount} | Tunggakan: Rp ${s.totalUnpaidAmount}
         - Saldo Tabungan/Uang Saku Santri: Rp ${s.pocketMoneyNetBalance} (${s.recentTransactionsCount} mutasi)
-        - Tahfidz Al-Qur'an: ${s.totalHafalanRecords} setoran (${s.approvedHafalanCount} disetujui), rata-rata capaian ${String.format("%.1f", s.averageCurrentJuz)} Juz
+        - Tahfidz Al-Qur'an: ${s.totalHafalanRecords} setoran (${s.approvedHafalanCount} disetujui), rata-rata capaian ${String.format(Locale.US, "%.1f", s.averageCurrentJuz)} Juz
         - Presensi Tercatat: ${s.attendanceRecordsCount} rekaman (${s.absentOrAlphaCount} ketidakhadiran/izin/sakit/alpa)
         - UKS / Kesehatan: ${s.activeHealthCasesCount} catatan pemeriksaan
         - Kedisiplinan: Total ${s.disciplineViolationPointsTotal} poin pelanggaran tercatat

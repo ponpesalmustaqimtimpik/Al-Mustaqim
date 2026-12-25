@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import androidx.compose.ui.unit.sp
 import com.example.data.model.*
 import com.example.ui.screens.AttendanceClassGrouping
@@ -346,7 +347,7 @@ fun ClassMonthlyAttendanceBarChart(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = String.format("%.1f%%", avgPercentage),
+                        text = String.format(Locale.US, "%.1f%%", avgPercentage),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = EmeraldPrimary
@@ -404,7 +405,7 @@ fun ClassMonthlyAttendanceBarChart(
                                 color = EmeraldPrimary
                             )
                             Text(
-                                text = String.format("%.1f%% Hadir", rate),
+                                text = String.format(Locale.US, "%.1f%% Hadir", rate),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (rate >= 90f) StatusSuccess else GoldAccent
@@ -440,7 +441,7 @@ fun ClassMonthlyAttendanceBarChart(
                                 color = EmeraldPrimary
                             )
                             Text(
-                                text = String.format("%.1f%% Kehadiran Bulanan", selectedClass.averageRate),
+                                text = String.format(Locale.US, "%.1f%% Kehadiran Bulanan", selectedClass.averageRate),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (selectedClass.averageRate >= 90f) StatusSuccess else GoldAccent
@@ -543,7 +544,7 @@ private fun WeeklyBarChartVisualizer(
                 ) {
                     // Percentage Label on top of bar
                     Text(
-                        text = String.format("%.1f%%", rate),
+                        text = String.format(Locale.US, "%.1f%%", rate),
                         fontSize = 10.sp,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
                         color = if (isSelected) barColor else MaterialTheme.colorScheme.onSurface
@@ -619,7 +620,7 @@ private fun ClassComparisonBarChartVisualizer(
                     verticalArrangement = Arrangement.Bottom
                 ) {
                     Text(
-                        text = String.format("%.1f%%", rate),
+                        text = String.format(Locale.US, "%.1f%%", rate),
                         fontSize = 10.sp,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
                         color = if (isSelected) barColor else MaterialTheme.colorScheme.onSurface

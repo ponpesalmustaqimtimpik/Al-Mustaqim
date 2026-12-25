@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="firestore_database_id" translatable="false">ai-studio-android-simpalmu-978df446-9cd1-43f1-86fd-e6c0fbc784b8</string>
-    <string name="recaptcha_site_key" translatable="false">6LfzTgUuAAAAANb-DAGPNGW8c8jnzlNjRWRJqYCe</string>
+    <!-- Used by app/src/release/java/com/example/util/AppCheckHelper.kt -->
+    <string name="recaptcha_site_key" translatable="false" tools:ignore="UnusedResources">6LfzTgUuAAAAANb-DAGPNGW8c8jnzlNjRWRJqYCe</string>
 </resources>

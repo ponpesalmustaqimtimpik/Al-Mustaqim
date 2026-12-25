@@ -38,6 +38,7 @@ import com.example.ui.theme.DanaBlue
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
+import java.util.Locale
 
 @Composable
 fun InteractiveAnalyticsCharts(
@@ -212,7 +213,7 @@ private fun DormitoryHafalanChartSection(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = String.format("%.1f / 30 Juz", avgJuz),
+                        text = String.format(Locale.US, "%.1f / 30 Juz", avgJuz),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = barColor

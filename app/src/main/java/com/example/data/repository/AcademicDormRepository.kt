@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Log
 import com.example.data.model.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -995,7 +996,9 @@ class AcademicDormRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Sinkronisasi real-time hafalan santri dari Cloud (${_hafalanRecords.value.size} data)")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Hafalan snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         fun parsePiketDocument(doc: com.google.firebase.firestore.DocumentSnapshot): DormPiketAssignment? {
@@ -1077,7 +1080,9 @@ class AcademicDormRepository(
                     )
                     core.refreshAutoSyncMetrics("Jadwal piket & roan tersinkron (${_piketAssignments.value.size})")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Shared piket snapshot parse error", e)
+            }
         }
         activeListeners.add(sharedPiketReg)
 
@@ -1102,7 +1107,9 @@ class AcademicDormRepository(
                     )
                     core.refreshAutoSyncMetrics("Jadwal piket tersinkron (${_piketAssignments.value.size})")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Legacy piket snapshot parse error", e)
+            }
         }
         activeListeners.add(piketReg)
 
@@ -1135,7 +1142,9 @@ class AcademicDormRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Data Asrama tersinkron (${_dormRooms.value.size})")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Dorm rooms snapshot parse error", e)
+            }
         }
         activeListeners.add(dormReg)
 
@@ -1182,7 +1191,9 @@ class AcademicDormRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Nilai Madin tersinkron (${_madinScores.value.size})")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Madin scores snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 21a. Master Teachers Listener
@@ -1211,7 +1222,9 @@ class AcademicDormRepository(
                     isAuthoritativeFullSnapshot = isAuthoritative && remoteList.isNotEmpty(),
                     idSelector = { it.id }
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Teachers snapshot parse error", e)
+            }
         }
         activeListeners.add(teachersReg)
 
@@ -1239,7 +1252,9 @@ class AcademicDormRepository(
                     isAuthoritativeFullSnapshot = isAuthoritative && remoteList.isNotEmpty(),
                     idSelector = { it.id }
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Kitab snapshot parse error", e)
+            }
         }
         activeListeners.add(kitabReg)
 
@@ -1302,7 +1317,9 @@ class AcademicDormRepository(
                     _madinClassConfigs.value = updatedConfigs
                     applyMadinClassConfigsToSessionsAndLessons(updatedConfigs)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AcademicDormRepository", "Madin classes snapshot parse error", e)
+            }
         }
         activeListeners.add(madinClassesReg)
     }

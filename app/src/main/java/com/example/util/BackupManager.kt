@@ -1,9 +1,11 @@
 package com.example.util
 
 import android.content.Context
+import android.util.Log
 import androidx.security.crypto.EncryptedFile
 import androidx.security.crypto.MasterKey
 import androidx.work.*
+import com.example.BuildConfig
 import com.example.data.local.entity.MonthlyFeeTariffEntity
 import com.example.data.model.*
 import com.example.service.AutoBackupWorker
@@ -125,24 +127,40 @@ class BackupManager(private val context: Context) {
         return exportBackupJson(adapter.toJson(backup), fileName)
     }
 
+    internal fun resolveSafeBackupFile(fileName: String): File {
+        val cleaned = fileName.trim()
+        require(cleaned.isNotEmpty()) { "Nama file backup tidak boleh kosong." }
+        require(!cleaned.contains("/") && !cleaned.contains("\\") && !cleaned.contains("..")) {
+            "Nama file backup tidak valid: path traversal ditolak."
+        }
+        val baseDir = getBackupDir().canonicalFile
+        val resolved = File(baseDir, cleaned).canonicalFile
+        require(resolved.parentFile == baseDir && resolved.path.startsWith(baseDir.path + File.separator)) {
+            "Lokasi file backup berada di luar direktori backups."
+        }
+        return resolved
+    }
+
     fun exportBackupJson(json: String, fileName: String): File {
-        val file = File(getBackupDir(), fileName)
+        val file = resolveSafeBackupFile(fileName)
         if (file.exists()) {
             file.delete()
         }
         val bytes = json.toByteArray(Charsets.UTF_8)
-        val writtenEncrypted = runCatching {
+        try {
             val encryptedFile = getEncryptedFile(file)
             encryptedFile.openFileOutput().use { output ->
                 output.write(bytes)
             }
-            true
-        }.getOrDefault(false)
-
-        if (!writtenEncrypted) {
-            FileOutputStream(file).use { it.write(bytes) }
+            return file
+        } catch (t: Throwable) {
+            Log.e("BackupManager", "Failed to write encrypted backup file ${file.name}", t)
+            if (BuildConfig.DEBUG) {
+                FileOutputStream(file).use { it.write(bytes) }
+                return file
+            }
+            throw SecurityException("Gagal mengenkripsi berkas cadangan lokal. Penyimpanan plaintext dibatalkan.", t)
         }
-        return file
     }
 
     fun performAutoBackup(backup: DatabaseBackup, keepMaxFiles: Int = 15): File {

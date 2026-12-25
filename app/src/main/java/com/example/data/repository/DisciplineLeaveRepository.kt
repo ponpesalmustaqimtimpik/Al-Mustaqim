@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.util.Log
 import com.example.data.model.*
 import com.example.service.DisciplineNotification
 import com.example.service.DisciplineNotificationEventType
@@ -1379,7 +1380,9 @@ class DisciplineLeaveRepository(
                 )
                 mirrorViolationsToDisciplineRecords(_disciplineViolations.value)
                 core.refreshAutoSyncMetrics("Sinkronisasi real-time discipline_records dari Cloud (${_disciplineViolations.value.size} catatan)")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Discipline records snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener untuk Notifikasi Takziran & Kedisiplinan:
@@ -1427,7 +1430,9 @@ class DisciplineLeaveRepository(
                     context = core.getAppContext(),
                     isAuthoritativeFullSnapshot = isAuthoritative
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Discipline notifications snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener fallback untuk koleksi legacy Discipline Violations (scoped by studentId for Guardian/Student)
@@ -1448,7 +1453,9 @@ class DisciplineLeaveRepository(
                     mirrorViolationsToDisciplineRecords(remoteViolations)
                 }
                 core.refreshAutoSyncMetrics("Sinkronisasi real-time poin kedisiplinan dari Firestore (${_disciplineViolations.value.size} data)")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Discipline violations snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener for Discipline Achievements (scoped by studentId for Guardian/Student)
@@ -1470,7 +1477,9 @@ class DisciplineLeaveRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Sinkronisasi real-time prestasi & reward santri dari Firestore (${_disciplineAchievements.value.size} data)")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Discipline achievements snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener for Takziran List (scoped by studentId for Guardian/Student)
@@ -1526,7 +1535,9 @@ class DisciplineLeaveRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Daftar takziran tersinkron (${_takziranList.value.size})")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Takziran snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener for Leave Requests (Pengurus / Admin per Firestore rules)
@@ -1582,7 +1593,9 @@ class DisciplineLeaveRepository(
                         idSelector = { it.id }
                     )
                     core.refreshAutoSyncMetrics("Data izin tersinkron (${_leaveRequests.value.size})")
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w("DisciplineLeaveRepo", "Leave requests snapshot parse error", e)
+                }
             }
             activeListeners.add(leavesReg)
         }
@@ -1630,7 +1643,9 @@ class DisciplineLeaveRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Data UKS tersinkron (${_healthRecords.value.size})")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Health records snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time Laundry Items Listener (scoped by studentId for Guardian/Student)
@@ -1675,7 +1690,9 @@ class DisciplineLeaveRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Data Laundry tersinkron (${_laundryItems.value.size})")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Laundry items snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Consulate Regions Listener
@@ -1702,7 +1719,9 @@ class DisciplineLeaveRepository(
                     isAuthoritativeFullSnapshot = isAuthoritative && remoteList.isNotEmpty(),
                     idSelector = { it.id }
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Consulate regions snapshot parse error", e)
+            }
         }
         activeListeners.add(consulateReg)
 
@@ -1749,7 +1768,9 @@ class DisciplineLeaveRepository(
                     isAuthoritativeFullSnapshot = isAuthoritative,
                     idSelector = { it.id }
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Mudik fleets snapshot parse error", e)
+            }
         }
         activeListeners.add(fleetsReg)
 
@@ -1794,7 +1815,9 @@ class DisciplineLeaveRepository(
                     isAuthoritativeFullSnapshot = isAuthoritative,
                     idSelector = { it.id }
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("DisciplineLeaveRepo", "Mudik passengers snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
     }
 

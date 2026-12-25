@@ -15,8 +15,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 private const val TAG = "BiometricAuthManager"
 private const val PREFS_NAME = "simp_biometric_prefs"
@@ -38,7 +44,7 @@ data class BiometricUserBinding(
 class BiometricAuthManager(context: Context) {
     private val appContext: Context = context.applicationContext ?: context
 
-    private fun getPrefs(): SharedPreferences {
+    private fun getEncryptedPrefsOrNull(): SharedPreferences? {
         return try {
             val masterKey = MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -52,30 +58,25 @@ class BiometricAuthManager(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to initialize EncryptedSharedPreferences, falling back to MODE_PRIVATE", t)
-            runCatching { appContext.deleteSharedPreferences(PREFS_NAME) }
-            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            Log.e(TAG, "EncryptedSharedPreferences unavailable; refusing plaintext fallback", t)
+            null
         }
     }
 
     fun checkBiometricAvailability(): BiometricStatus {
         return try {
             val biometricManager = BiometricManager.from(appContext)
-            val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
-            } else {
-                BiometricManager.Authenticators.BIOMETRIC_STRONG
-            }
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
             when (biometricManager.canAuthenticate(authenticators)) {
                 BiometricManager.BIOMETRIC_SUCCESS -> BiometricStatus.Available
                 BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> BiometricStatus.Unavailable("Perangkat tidak memiliki sensor biometrik.", false)
                 BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> BiometricStatus.Unavailable("Sensor biometrik sedang tidak tersedia.", false)
                 BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricStatus.Unavailable(
-                    "Sidik jari / wajah belum didaftarkan pada pengaturan HP.",
+                    "Sidik jari biometrik kuat belum didaftarkan pada pengaturan HP.",
                     isEnrollmentNeeded = true
                 )
-                else -> BiometricStatus.Unavailable("Autentikasi biometrik tidak didukung pada perangkat ini.", false)
+                else -> BiometricStatus.Unavailable("Autentikasi biometrik kuat tidak didukung pada perangkat ini.", false)
             }
         } catch (t: Throwable) {
             Log.w(TAG, "checkBiometricAvailability failed safely", t)
@@ -89,7 +90,7 @@ class BiometricAuthManager(context: Context) {
                 Intent(Settings.ACTION_BIOMETRIC_ENROLL).apply {
                     putExtra(
                         Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
-                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG
                     )
                 }
             } else {
@@ -110,32 +111,28 @@ class BiometricAuthManager(context: Context) {
         }
     }
 
-    fun saveBiometricBinding(userId: String, userName: String, userRole: String) {
-        try {
-            getPrefs().edit()
+    fun saveBiometricBinding(userId: String, userName: String, userRole: String): Boolean {
+        if (userId.isBlank() || userRole.isBlank()) return false
+        val prefs = getEncryptedPrefsOrNull() ?: return false
+        return try {
+            prefs.edit()
                 .putString(KEY_LINKED_USER_ID, userId)
                 .putString(KEY_LINKED_USER_NAME, userName)
                 .putString(KEY_LINKED_USER_ROLE, userRole)
                 .apply()
+            true
         } catch (t: Throwable) {
-            Log.w(TAG, "Retrying biometric binding save after clearing corrupted prefs", t)
-            runCatching { appContext.deleteSharedPreferences(PREFS_NAME) }
-            runCatching {
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                    .putString(KEY_LINKED_USER_ID, userId)
-                    .putString(KEY_LINKED_USER_NAME, userName)
-                    .putString(KEY_LINKED_USER_ROLE, userRole)
-                    .apply()
-            }
+            Log.e(TAG, "Failed to save encrypted biometric binding", t)
+            false
         }
     }
 
     fun getBiometricBinding(): BiometricUserBinding? {
         return try {
-            val prefs = getPrefs()
-            val userId = prefs.getString(KEY_LINKED_USER_ID, null) ?: return null
-            val userName = prefs.getString(KEY_LINKED_USER_NAME, "Pengguna Terdaftar") ?: "Pengguna Terdaftar"
-            val userRole = prefs.getString(KEY_LINKED_USER_ROLE, "SUPER_ADMIN") ?: "SUPER_ADMIN"
+            val prefs = getEncryptedPrefsOrNull() ?: return null
+            val userId = prefs.getString(KEY_LINKED_USER_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+            val userRole = prefs.getString(KEY_LINKED_USER_ROLE, null)?.takeIf { it.isNotBlank() } ?: return null
+            val userName = prefs.getString(KEY_LINKED_USER_NAME, null)?.takeIf { it.isNotBlank() } ?: "Pengguna Terdaftar"
             BiometricUserBinding(userId, userName, userRole)
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to read biometric binding safely", t)
@@ -144,13 +141,40 @@ class BiometricAuthManager(context: Context) {
     }
 
     fun clearBiometricBinding() {
-        runCatching { getPrefs().edit().clear().apply() }
+        runCatching { getEncryptedPrefsOrNull()?.edit()?.clear()?.apply() }
+            .onFailure { Log.w(TAG, "Failed to clear encrypted biometric binding", it) }
+    }
+
+    private fun getOrCreateBiometricCipher(): Cipher? {
+        return runCatching {
+            val alias = "simp_biometric_aes_key"
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val secretKey = if (keyStore.containsAlias(alias)) {
+                keyStore.getKey(alias, null) as SecretKey
+            } else {
+                val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                val spec = KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setUserAuthenticationRequired(true)
+                    .setInvalidatedByBiometricEnrollment(true)
+                    .build()
+                keyGen.init(spec)
+                keyGen.generateKey()
+            }
+            Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, secretKey)
+            }
+        }.onFailure { Log.w(TAG, "Keystore CryptoObject unavailable", it) }.getOrNull()
     }
 
     fun promptBiometricAuth(
         activity: FragmentActivity,
         title: String = "Autentikasi Biometrik SIMP",
-        subtitle: String = "Pindai sidik jari atau wajah untuk akses cepat",
+        subtitle: String = "Pindai sidik jari untuk akses cepat",
         negativeButtonText: String = "Gunakan Username & Sandi",
         onSuccess: () -> Unit,
         onError: (String) -> Unit
@@ -173,21 +197,27 @@ class BiometricAuthManager(context: Context) {
 
             override fun onAuthenticationFailed() {
                 super.onAuthenticationFailed()
-                Log.w(TAG, "Biometric auth failed: fingerprint/face not recognized")
-                onError("Sidik jari / wajah tidak cocok. Silakan coba kembali.")
+                Log.w(TAG, "Biometric auth failed: biometric not recognized")
+                onError("Sidik jari tidak cocok. Silakan coba kembali.")
             }
         }
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText(negativeButtonText)
-            .setConfirmationRequired(false)
+            .setConfirmationRequired(true)
             .build()
 
         try {
             val biometricPrompt = BiometricPrompt(activity, executor, callback)
-            biometricPrompt.authenticate(promptInfo)
+            val cipher = getOrCreateBiometricCipher()
+            if (cipher != null) {
+                biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+            } else {
+                onError("Kunci keamanan perangkat tidak tersedia untuk autentikasi biometrik kuat.")
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to launch BiometricPrompt", e)
             onError("Gagal membuka modul biometrik: ${e.localizedMessage}")

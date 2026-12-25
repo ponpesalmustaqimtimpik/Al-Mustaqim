@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -118,7 +119,9 @@ object RoleNotificationGenerator {
                 _readNotificationIds.value = _readNotificationIds.value + saved
                 val disabledSaved = prefs.getStringSet("disabled_cats_$userId", emptySet()) ?: emptySet()
                 _disabledRoleCategoryKeys.value = disabledSaved
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RoleNotificationSys", "Failed loading read notification IDs", e)
+            }
         }
         return _readNotificationIds.value
     }
@@ -146,7 +149,9 @@ object RoleNotificationGenerator {
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putStringSet("disabled_cats_$userId", updated).apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RoleNotificationSys", "Failed saving disabled notification categories", e)
+            }
         }
     }
 
@@ -492,7 +497,9 @@ object RoleNotificationGenerator {
                 val existing = prefs.getStringSet("read_ids_$userId", emptySet())?.toMutableSet() ?: mutableSetOf()
                 existing.add(notificationId)
                 prefs.edit().putStringSet("read_ids_$userId", existing).apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RoleNotificationSys", "Failed saving read notification ID", e)
+            }
         }
     }
 
@@ -505,7 +512,9 @@ object RoleNotificationGenerator {
                 val existing = prefs.getStringSet("read_ids_$userId", emptySet())?.toMutableSet() ?: mutableSetOf()
                 existing.addAll(notificationIds)
                 prefs.edit().putStringSet("read_ids_$userId", existing).apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RoleNotificationSys", "Failed saving bulk read notification IDs", e)
+            }
         }
     }
 
@@ -517,7 +526,9 @@ object RoleNotificationGenerator {
                 val editor = prefs.edit()
                 prefs.all.keys.filter { it.startsWith("read_ids_") }.forEach { editor.remove(it) }
                 editor.apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RoleNotificationSys", "Failed clearing read notification IDs", e)
+            }
         }
     }
 

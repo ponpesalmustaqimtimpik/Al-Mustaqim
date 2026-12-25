@@ -2,11 +2,13 @@ package com.example.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.MonthlyFeeTariffEntity
 import com.example.data.local.entity.SantriEntity
 import com.example.data.model.*
+import com.example.util.PasswordHasher
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
@@ -64,7 +66,11 @@ class SimpRepository {
         }
     }
 
-    // Pre-configured Institutional Staff Accounts (Email & Username unik per peran, sandi tersimpan sebagai hash SHA-256)
+    // Akun staf bawaan hanya diberi kata sandi awal di BuildConfig.DEBUG (dev/unit test).
+    // Pada build rilis, password wajib kosong (fail-closed) hingga ditetapkan oleh Admin/Firestore.
+    private fun devOnlyPasswordHash(plain: String): String =
+        if (BuildConfig.DEBUG) hashPassword(plain) else ""
+
     val sampleUsers = listOf(
         UserProfile(
             id = "usr_superadmin",
@@ -74,7 +80,7 @@ class SimpRepository {
             role = UserRole.SUPER_ADMIN,
             titleOrSubject = "Administrator",
             username = "widodo",
-            password = hashPassword("135790")
+            password = devOnlyPasswordHash("135790")
         ),
         UserProfile(
             id = "usr_admin",
@@ -84,7 +90,7 @@ class SimpRepository {
             role = UserRole.ADMIN,
             titleOrSubject = " Kesantrian",
             username = "nova",
-            password = hashPassword("nova")
+            password = devOnlyPasswordHash("nova")
         ),
         UserProfile(
             id = "usr_teacher",
@@ -94,7 +100,7 @@ class SimpRepository {
             role = UserRole.TEACHER,
             titleOrSubject = "Musyrif Tahfidz",
             username = "musyrif.tahfidz",
-            password = hashPassword("admin123")
+            password = devOnlyPasswordHash("admin123")
         ),
         UserProfile(
             id = "usr_treasurer",
@@ -104,7 +110,7 @@ class SimpRepository {
             role = UserRole.TREASURER,
             titleOrSubject = "Bendahara",
             username = "bendahara",
-            password = hashPassword("admin123")
+            password = devOnlyPasswordHash("admin123")
         ),
         UserProfile(
             id = "usr_nurse",
@@ -114,7 +120,7 @@ class SimpRepository {
             role = UserRole.ADMIN,
             titleOrSubject = "Koordinator UKS & Poskestren Al-Mustaqim",
             username = "uks",
-            password = hashPassword("admin123")
+            password = devOnlyPasswordHash("admin123")
         ),
         UserProfile(
             id = "usr_director",
@@ -124,7 +130,7 @@ class SimpRepository {
             role = UserRole.DIRECTOR,
             titleOrSubject = "Pengasuh & Pimpinan Pondok Pesantren",
             username = "pengasuh",
-            password = hashPassword("admin123")
+            password = devOnlyPasswordHash("admin123")
         ),
         UserProfile(
             id = "usr_officer",
@@ -134,7 +140,7 @@ class SimpRepository {
             role = UserRole.STUDENT_OFFICER,
             titleOrSubject = "Pengurus Putri",
             username = "pengurus.putri",
-            password = hashPassword("nova")
+            password = devOnlyPasswordHash("nova")
         ),
         UserProfile(
             id = "usr_teacher_putra",
@@ -144,7 +150,7 @@ class SimpRepository {
             role = UserRole.STUDENT_OFFICER,
             titleOrSubject = "Pengurus Putra",
             username = "pengurus.putra",
-            password = hashPassword("widodo")
+            password = devOnlyPasswordHash("widodo")
         ),
         UserProfile(
             id = "usr_pengurus_santri",
@@ -154,7 +160,7 @@ class SimpRepository {
             role = UserRole.STUDENT_OFFICER,
             titleOrSubject = "Pengurus Santri Pondok Pesantren Al-Mustaqim",
             username = "pengurussantri",
-            password = hashPassword("pengurus")
+            password = devOnlyPasswordHash("pengurus")
         )
     )
 
@@ -545,14 +551,10 @@ class SimpRepository {
         val cleanUser = username.trim().lowercase()
         val cleanPass = password.trim()
         if (cleanUser.isEmpty() || cleanPass.isEmpty()) return null
-        val inputHash = hashPassword(cleanPass)
 
         for (student in _students.value) {
-            val stHash = student.effectiveStudentPassword
-            val resolvedStHash = if (isSha256HexString(stHash)) stHash.lowercase() else hashPassword(stHash)
             if (cleanUser == student.effectiveStudentUsername.trim().lowercase() &&
-                resolvedStHash.isNotEmpty() &&
-                inputHash == resolvedStHash
+                PasswordHasher.verifyPassword(cleanPass, student.effectiveStudentPassword)
             ) {
                 val studentProfile = UserProfile(
                     id = "usr_student_${student.id}",
@@ -561,24 +563,21 @@ class SimpRepository {
                     phone = student.guardianPhone,
                     role = UserRole.STUDENT,
                     linkedStudentId = student.id,
-                    titleOrSubject = "Santri ${student.className} - ${student.roomName} (Akun terenkripsi)"
+                    titleOrSubject = "Santri ${student.className} - ${student.roomName} (Sesi lokal)"
                 )
                 _currentUser.value = studentProfile
                 addAuditLog(
                     studentProfile.name,
                     studentProfile.role.title,
                     "LOGIN_CREDENTIALS_STUDENT",
-                    "Santri ${student.fullName} login menggunakan akun terenkripsi ($cleanUser)"
+                    "Santri ${student.fullName} login via verifikasi hash ($cleanUser)"
                 )
                 onActiveRoleChangedForUnifiedCloud()
                 return studentProfile
             }
 
-            val grdHash = student.effectiveGuardianPassword
-            val resolvedGrdHash = if (isSha256HexString(grdHash)) grdHash.lowercase() else hashPassword(grdHash)
             if (cleanUser == student.effectiveGuardianUsername.trim().lowercase() &&
-                resolvedGrdHash.isNotEmpty() &&
-                inputHash == resolvedGrdHash
+                PasswordHasher.verifyPassword(cleanPass, student.effectiveGuardianPassword)
             ) {
                 val guardianProfile = UserProfile(
                     id = student.guardianId.ifBlank { "usr_guardian_${student.id}" },
@@ -587,14 +586,14 @@ class SimpRepository {
                     phone = student.guardianPhone,
                     role = UserRole.GUARDIAN,
                     linkedStudentId = student.id,
-                    titleOrSubject = "Wali dari ${student.fullName} (${student.className}) — Akun terenkripsi"
+                    titleOrSubject = "Wali dari ${student.fullName} (${student.className}) — Sesi lokal"
                 )
                 _currentUser.value = guardianProfile
                 addAuditLog(
                     guardianProfile.name,
                     guardianProfile.role.title,
                     "LOGIN_CREDENTIALS_GUARDIAN",
-                    "Wali Santri (${student.guardianName}) login menggunakan akun terenkripsi ($cleanUser)"
+                    "Wali Santri (${student.guardianName}) login via verifikasi hash ($cleanUser)"
                 )
                 onActiveRoleChangedForUnifiedCloud()
                 return guardianProfile
@@ -602,18 +601,11 @@ class SimpRepository {
         }
 
         val managedMatch = _managedUsers.value.find { user ->
-            val storedPass = user.password.trim()
-            val expectedHash = when {
-                storedPass.isEmpty() -> ""
-                isSha256HexString(storedPass) -> storedPass.lowercase()
-                else -> hashPassword(storedPass)
-            }
             user.isActive &&
                 user.role != UserRole.STUDENT &&
                 user.role != UserRole.GUARDIAN &&
                 user.effectiveUsername.trim().lowercase() == cleanUser &&
-                expectedHash.isNotEmpty() &&
-                inputHash == expectedHash
+                PasswordHasher.verifyPassword(cleanPass, user.password)
         }
         if (managedMatch != null) {
             _currentUser.value = managedMatch
@@ -2331,62 +2323,61 @@ class SimpRepository {
                     )
                 }
                 if (remoteStudents.isNotEmpty() || isAuthoritative) {
-                    val unsyncedStudentIds = appContext?.let { ctx ->
-                        runCatching {
-                            kotlinx.coroutines.runBlocking {
+                    ioScope.launch {
+                        val unsyncedStudentIds = appContext?.let { ctx ->
+                            runCatching {
                                 AppDatabase.getDatabase(ctx).santriDao().getUnsyncedSantri().map { it.id }.toSet()
+                            }.onFailure { err ->
+                                Log.w("SimpRepository", "Gagal membaca antrean unsynced santri lokal", err)
+                            }.getOrDefault(emptySet())
+                        } ?: emptySet()
+                        _students.value = reconcileCollectionSnapshot(
+                            localItems = _students.value,
+                            remoteItems = remoteStudents,
+                            unsyncedLocalIds = unsyncedStudentIds,
+                            isAuthoritativeFullSnapshot = !isPersonalScope && isAuthoritative,
+                            idSelector = { it.id },
+                            mergeExisting = { existing, remote ->
+                                val resolvedPhoto = if (remote.photoUri.isNotBlank()) remote.photoUri else (existing?.photoUri ?: "")
+                                val resolvedStUser = if (remote.studentUsername.isNotBlank()) remote.studentUsername
+                                else (existing?.effectiveStudentUsername ?: remote.effectiveStudentUsername)
+                                val resolvedStPass = when {
+                                    remote.studentPassword.isBlank() -> existing?.effectiveStudentPassword ?: ""
+                                    isSha256HexString(remote.studentPassword.trim()) -> remote.studentPassword.trim().lowercase()
+                                    else -> hashPassword(remote.studentPassword)
+                                }
+                                val resolvedGrdUser = if (remote.guardianUsername.isNotBlank()) remote.guardianUsername
+                                else (existing?.effectiveGuardianUsername ?: remote.effectiveGuardianUsername)
+                                val resolvedGrdPass = when {
+                                    remote.guardianPassword.isBlank() -> existing?.effectiveGuardianPassword ?: ""
+                                    isSha256HexString(remote.guardianPassword.trim()) -> remote.guardianPassword.trim().lowercase()
+                                    else -> hashPassword(remote.guardianPassword)
+                                }
+                                val hasSyncedTxs = pocketMoneyRepository._pocketMoneyTransactions.value.any { it.studentId == remote.id }
+                                val resolvedPocketMoney = if (hasSyncedTxs) pocketMoneyRepository.getStudentBalance(remote.id) else remote.pocketMoney
+                                val resolvedDebt = if (hasSyncedTxs) pocketMoneyRepository.getStudentDebt(remote.id) else remote.debtAmount
+                                remote.copy(
+                                    photoUri = resolvedPhoto,
+                                    studentUsername = resolvedStUser,
+                                    studentPassword = resolvedStPass,
+                                    guardianUsername = resolvedGrdUser,
+                                    guardianPassword = resolvedGrdPass,
+                                    pocketMoney = resolvedPocketMoney,
+                                    debtAmount = resolvedDebt
+                                )
                             }
-                        }.getOrDefault(emptySet())
-                    } ?: emptySet()
-                    _students.value = reconcileCollectionSnapshot(
-                        localItems = _students.value,
-                        remoteItems = remoteStudents,
-                        unsyncedLocalIds = unsyncedStudentIds,
-                        isAuthoritativeFullSnapshot = !isPersonalScope && isAuthoritative,
-                        idSelector = { it.id },
-                        mergeExisting = { existing, remote ->
-                            val resolvedPhoto = if (remote.photoUri.isNotBlank()) remote.photoUri else (existing?.photoUri ?: "")
-                            val resolvedStUser = if (remote.studentUsername.isNotBlank()) remote.studentUsername
-                            else (existing?.effectiveStudentUsername ?: remote.effectiveStudentUsername)
-                            val resolvedStPass = when {
-                                remote.studentPassword.isBlank() -> existing?.effectiveStudentPassword ?: ""
-                                isSha256HexString(remote.studentPassword.trim()) -> remote.studentPassword.trim().lowercase()
-                                else -> hashPassword(remote.studentPassword)
-                            }
-                            val resolvedGrdUser = if (remote.guardianUsername.isNotBlank()) remote.guardianUsername
-                            else (existing?.effectiveGuardianUsername ?: remote.effectiveGuardianUsername)
-                            val resolvedGrdPass = when {
-                                remote.guardianPassword.isBlank() -> existing?.effectiveGuardianPassword ?: ""
-                                isSha256HexString(remote.guardianPassword.trim()) -> remote.guardianPassword.trim().lowercase()
-                                else -> hashPassword(remote.guardianPassword)
-                            }
-                            val hasSyncedTxs = pocketMoneyRepository._pocketMoneyTransactions.value.any { it.studentId == remote.id }
-                            val resolvedPocketMoney = if (hasSyncedTxs) pocketMoneyRepository.getStudentBalance(remote.id) else remote.pocketMoney
-                            val resolvedDebt = if (hasSyncedTxs) pocketMoneyRepository.getStudentDebt(remote.id) else remote.debtAmount
-                            remote.copy(
-                                photoUri = resolvedPhoto,
-                                studentUsername = resolvedStUser,
-                                studentPassword = resolvedStPass,
-                                guardianUsername = resolvedGrdUser,
-                                guardianPassword = resolvedGrdPass,
-                                pocketMoney = resolvedPocketMoney,
-                                debtAmount = resolvedDebt
-                            )
-                        }
-                    )
-                    academicDormRepository.reconcilePiketWithActiveStudents(_students.value, syncIfChanged = false)
-                    getOrCreateFirestoreSimpRepo(appContext)?.let { repo ->
-                        ioScope.launch {
-                            repo.reconcileRemoteStudentsToRoom(
-                                remoteStudents = remoteStudents,
-                                pruneDeletedSynced = !isPersonalScope && isAuthoritative
-                            )
-                        }
+                        )
+                        academicDormRepository.reconcilePiketWithActiveStudents(_students.value, syncIfChanged = false)
+                        getOrCreateFirestoreSimpRepo(appContext)?.reconcileRemoteStudentsToRoom(
+                            remoteStudents = remoteStudents,
+                            pruneDeletedSynced = !isPersonalScope && isAuthoritative
+                        )
+                        pocketMoneyRepository.ensureRfidCardsForAllStudents(_students.value)
+                        refreshAutoSyncMetrics("Sinkronisasi real-time data santri dari Cloud (${_students.value.size} santri)")
                     }
-                    pocketMoneyRepository.ensureRfidCardsForAllStudents(_students.value)
-                    refreshAutoSyncMetrics("Sinkronisasi real-time data santri dari Cloud (${_students.value.size} santri)")
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("SimpRepository", "Gagal memproses snapshot koleksi santri", e)
             }
         }?.let { activeListeners.add(it) }
 
@@ -2420,7 +2411,8 @@ class SimpRepository {
                     )
                     refreshAutoSyncMetrics("Sinkronisasi real-time pengumuman dari Cloud (${_announcements.value.size} data)")
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("SimpRepository", "Gagal memproses snapshot pengumuman", e)
             }
         }
         activeListeners.add(announcementsReg)
@@ -2470,7 +2462,8 @@ class SimpRepository {
                 if (remoteDevices.isNotEmpty()) {
                     _autoSyncState.value = _autoSyncState.value.copy(connectedDevices = remoteDevices)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("SimpRepository", "Gagal memproses snapshot perangkat tersinkron", e)
             }
         }
         activeListeners.add(devicesReg)
@@ -2516,7 +2509,8 @@ class SimpRepository {
                         }
                     )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("SimpRepository", "Gagal memproses snapshot pengguna terkelola", e)
             }
         }
         activeListeners.add(usersReg)
@@ -2551,7 +2545,8 @@ class SimpRepository {
                         }
                         refreshAutoSyncMetrics("Jadwal waktu sholat tersinkron dari Cloud")
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w("SimpRepository", "Gagal memproses snapshot jadwal sholat", e)
                 }
             }
         activeListeners.add(prayerTimesReg)
@@ -2577,7 +2572,8 @@ class SimpRepository {
                             }
                             refreshAutoSyncMetrics("Data belanja Logistik Dapur tersinkron real-time dari Cloud")
                         }
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Log.w("SimpRepository", "Gagal memproses snapshot dapur santri", e)
                     }
                 }
             activeListeners.add(dapurReg)
@@ -2610,7 +2606,8 @@ class SimpRepository {
                         if (updated) {
                             refreshAutoSyncMetrics("Template pesan WhatsApp tersinkron otomatis dari Cloud")
                         }
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Log.w("SimpRepository", "Gagal memproses snapshot template WhatsApp", e)
                     }
                 }
             activeListeners.add(waTemplatesReg)
@@ -4238,19 +4235,7 @@ class SimpRepository {
             }
         }
 
-        fun hashPassword(plainText: String): String {
-            if (plainText.isBlank()) return ""
-            if (plainText.length == 64 && plainText.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
-                return plainText
-            }
-            return try {
-                val digest = java.security.MessageDigest.getInstance("SHA-256")
-                val hashBytes = digest.digest(plainText.toByteArray(Charsets.UTF_8))
-                hashBytes.joinToString("") { "%02x".format(it) }
-            } catch (_: Exception) {
-                plainText
-            }
-        }
+        fun hashPassword(plainText: String): String = PasswordHasher.hashSha256Hex(plainText)
 
         fun formatRupiah(amount: Long): String {
             val formatter = cachedRupiahFormatter.get() ?: NumberFormat.getNumberInstance(idLocale)

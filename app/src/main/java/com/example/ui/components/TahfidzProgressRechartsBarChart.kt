@@ -40,6 +40,7 @@ import com.example.data.model.Student
 import com.example.ui.theme.*
 import kotlin.math.max
 import kotlin.math.roundToInt
+import java.util.Locale
 
 enum class TahfidzSortOption(val label: String) {
     RANK_DESC("Tertinggi (Rank)"),
@@ -203,7 +204,7 @@ fun TahfidzProgressRechartsBarChart(
             ) {
                 TeacherTahfidzSummaryKpi(
                     title = "Rata-rata",
-                    value = String.format("%.1f J", averageJuz),
+                    value = String.format(Locale.US, "%.1f J", averageJuz),
                     subtitle = "dari 30 Juz",
                     color = EmeraldPrimary,
                     containerColor = EmeraldContainer.copy(alpha = 0.5f),
@@ -507,7 +508,7 @@ private fun RechartsTahfidzBarCanvas(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (student.currentJuz % 1.0 == 0.0) "${student.currentJuz.toInt()}" else String.format("%.1f", student.currentJuz),
+                                text = if (student.currentJuz % 1.0 == 0.0) "${student.currentJuz.toInt()}" else String.format(Locale.US, "%.1f", student.currentJuz),
                                 fontSize = 9.sp,
                                 fontWeight = if (isSelected || isKhatam) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = if (isKhatam) GoldDark else if (isSelected) EmeraldPrimary else MaterialTheme.colorScheme.onSurface
@@ -706,7 +707,7 @@ private fun TahfidzStudentInspectorTooltipCard(
                         color = if (isKhatam) GoldDark else EmeraldPrimary
                     )
                     Text(
-                        text = String.format("%.1f%% Terpenuhi", percentage),
+                        text = String.format(Locale.US, "%.1f%% Terpenuhi", percentage),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

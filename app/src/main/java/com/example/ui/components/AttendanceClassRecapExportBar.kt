@@ -33,6 +33,7 @@ import com.example.data.model.Student
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
+import java.util.Locale
 import com.example.util.AttendanceClassRecapExporter
 import com.example.util.AttendanceRecapExportResult
 import com.example.util.PdfReportGenerator
@@ -251,7 +252,7 @@ fun AttendanceClassRecapExportBar(
             appendLine("Berikut *Laporan Rekapitulasi Absensi Bulanan Per Kelas* (${institution.institutionName}):")
             appendLine("• Periode: *${result.snapshot.monthLabel}*")
             appendLine("• Cakupan: *${result.snapshot.selectedClassScope}* (${result.snapshot.totalStudents} Santri)")
-            appendLine("• Rata-rata Kehadiran: *${String.format("%.1f%%", result.snapshot.overallAverageRate)}*")
+            appendLine("• Rata-rata Kehadiran: *${String.format(Locale.US, "%.1f%%", result.snapshot.overallAverageRate)}*")
         }
         InAppPdfViewerDialog(
             file = result.file,
@@ -269,7 +270,7 @@ fun AttendanceClassRecapExportBar(
             appendLine("Berikut berkas *CSV Rekapitulasi Absensi Bulanan Per Kelas* (${institution.institutionName}):")
             appendLine("• Periode: *${result.snapshot.monthLabel}*")
             appendLine("• Cakupan: *${result.snapshot.selectedClassScope}* (${result.snapshot.totalStudents} Santri)")
-            appendLine("• Rata-rata Kehadiran: *${String.format("%.1f%%", result.snapshot.overallAverageRate)}*")
+            appendLine("• Rata-rata Kehadiran: *${String.format(Locale.US, "%.1f%%", result.snapshot.overallAverageRate)}*")
         }
         CsvExportSuccessDialog(
             result = result,

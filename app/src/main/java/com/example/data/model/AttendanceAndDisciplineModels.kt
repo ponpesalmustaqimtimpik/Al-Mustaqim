@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import java.util.Locale
+
 enum class AttendanceStatus(val label: String, val code: String) {
     HADIR("Hadir", "H"),
     SAKIT("Sakit", "S"),
@@ -161,9 +163,9 @@ data class ScheduledActivityAutoFillStatus(
     val className: String = ""
 ) {
     val startTimeFormatted: String
-        get() = String.format("%02d:%02d WIB", startHour, startMinute)
+        get() = String.format(Locale.ROOT, "%02d:%02d WIB", startHour, startMinute)
     val deadlineTimeFormatted: String
-        get() = String.format("%02d:%02d WIB", deadlineHour, deadlineMinute)
+        get() = String.format(Locale.ROOT, "%02d:%02d WIB", deadlineHour, deadlineMinute)
 }
 
 data class AutoFillAttendanceSummaryEvent(

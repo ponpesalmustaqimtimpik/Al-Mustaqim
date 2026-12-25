@@ -51,16 +51,7 @@ fun BiometricEnrollmentDialog(
     val currentBinding = remember(context) { biometricAuthManager.getBiometricBinding() }
 
     var selectedUser by remember {
-        mutableStateOf(
-            currentUser ?: availableUsers.firstOrNull() ?: UserProfile(
-                id = "admin_001",
-                name = "Super Admin Pondok",
-                email = "ponpesalmustaqimtimpik@gmail.com",
-                phone = "0857-0022-0282",
-                role = com.example.data.model.UserRole.SUPER_ADMIN,
-                titleOrSubject = "Operator Utama Terverifikasi Biometrik"
-            )
-        )
+        mutableStateOf(currentUser ?: availableUsers.firstOrNull())
     }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -71,11 +62,16 @@ fun BiometricEnrollmentDialog(
         haptic()
         errorMessage = null
         successMessage = null
+        val targetUser = selectedUser
+        if (targetUser == null) {
+            errorMessage = "Silakan login terlebih dahulu sebelum mendaftarkan biometrik."
+            return
+        }
         isRecording = true
 
         val activity = context.findFragmentActivity()
         if (activity == null) {
-            errorMessage = ""
+            errorMessage = "Tidak dapat membuka sensor biometrik dari tampilan ini."
             isRecording = false
             return
         }
@@ -83,17 +79,21 @@ fun BiometricEnrollmentDialog(
         biometricAuthManager.promptBiometricAuth(
             activity = activity,
             title = "Sidik Jari",
-            subtitle = "Pindai sensor biometrik untuk mendaftarkan akun ${selectedUser.name}",
+            subtitle = "Pindai sensor biometrik untuk mendaftarkan akun ${targetUser.name}",
             negativeButtonText = "Batal Rekam",
             onSuccess = {
-                biometricAuthManager.saveBiometricBinding(
-                    userId = selectedUser.id,
-                    userName = selectedUser.name,
-                    userRole = selectedUser.role.name
+                val saved = biometricAuthManager.saveBiometricBinding(
+                    userId = targetUser.id,
+                    userName = targetUser.name,
+                    userRole = targetUser.role.name
                 )
-                successMessage = "Biometrik berhasil direkam"
+                if (saved) {
+                    successMessage = "Biometrik berhasil direkam"
+                    onEnrollmentSuccess(targetUser)
+                } else {
+                    errorMessage = "Gagal menyimpan ikatan biometrik secara terenkripsi."
+                }
                 isRecording = false
-                onEnrollmentSuccess(selectedUser)
             },
             onError = { err ->
                 errorMessage = err
@@ -276,7 +276,7 @@ fun BiometricEnrollmentDialog(
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 availableUsers.take(4).forEach { user ->
-                                    val isSelected = selectedUser.id == user.id
+                                    val isSelected = selectedUser?.id == user.id
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = if (isSelected) CyberOrangePrimary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -350,7 +350,7 @@ fun BiometricEnrollmentDialog(
 
                     Button(
                         onClick = { triggerRecordScan() },
-                        enabled = !isRecording,
+                        enabled = !isRecording && selectedUser != null,
                         modifier = Modifier.weight(1.3f),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = CyberOrangePrimary)

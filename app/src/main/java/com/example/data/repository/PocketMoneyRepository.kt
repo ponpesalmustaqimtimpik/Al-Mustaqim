@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.atomic.AtomicBoolean
@@ -68,10 +67,10 @@ class PocketMoneyRepository(
         if (existing != null) return existing
 
         val hexHash = student.id.hashCode()
-        val b1 = String.format("%02X", (hexHash ushr 24) and 0xFF)
-        val b2 = String.format("%02X", (hexHash ushr 16) and 0xFF)
-        val b3 = String.format("%02X", (hexHash ushr 8) and 0xFF)
-        val b4 = String.format("%02X", hexHash and 0xFF)
+        val b1 = String.format(Locale.ROOT, "%02X", (hexHash ushr 24) and 0xFF)
+        val b2 = String.format(Locale.ROOT, "%02X", (hexHash ushr 16) and 0xFF)
+        val b3 = String.format(Locale.ROOT, "%02X", (hexHash ushr 8) and 0xFF)
+        val b4 = String.format(Locale.ROOT, "%02X", hexHash and 0xFF)
         val defaultCard = StudentRfidCard(
             cardId = "RFID-2026-${student.id.takeLast(4).uppercase()}",
             studentId = student.id,
@@ -98,10 +97,10 @@ class PocketMoneyRepository(
         studentsList.forEach { student ->
             if (!currentMap.containsKey(student.id)) {
                 val hexHash = student.id.hashCode()
-                val b1 = String.format("%02X", (hexHash ushr 24) and 0xFF)
-                val b2 = String.format("%02X", (hexHash ushr 16) and 0xFF)
-                val b3 = String.format("%02X", (hexHash ushr 8) and 0xFF)
-                val b4 = String.format("%02X", hexHash and 0xFF)
+                val b1 = String.format(Locale.ROOT, "%02X", (hexHash ushr 24) and 0xFF)
+                val b2 = String.format(Locale.ROOT, "%02X", (hexHash ushr 16) and 0xFF)
+                val b3 = String.format(Locale.ROOT, "%02X", (hexHash ushr 8) and 0xFF)
+                val b4 = String.format(Locale.ROOT, "%02X", hexHash and 0xFF)
                 val card = StudentRfidCard(
                     cardId = "RFID-2026-${student.id.takeLast(4).uppercase()}",
                     studentId = student.id,
@@ -2804,45 +2803,46 @@ class PocketMoneyRepository(
                         repaidAt = repaidAt
                     )
                 }
-                val unsyncedTxIds = core.appContext?.let { ctx ->
-                    runCatching {
-                        runBlocking {
-                            AppDatabase.getDatabase(ctx).pocketMoneyDao().getUnsyncedTransactions().map { it.id }.toSet()
-                        }
-                    }.getOrDefault(emptySet())
-                } ?: emptySet()
-                val affectedStudentIds = mutableSetOf<String>()
-                synchronized(pocketMoneyMutationLock) {
-                    val prevList = _pocketMoneyTransactions.value
-                    prevList.forEach { affectedStudentIds.add(it.studentId) }
-                    remoteTxs.forEach { affectedStudentIds.add(it.studentId) }
-                    val reconciled = reconcileCollectionSnapshot(
-                        localItems = prevList,
-                        remoteItems = remoteTxs,
-                        unsyncedLocalIds = unsyncedTxIds,
-                        isAuthoritativeFullSnapshot = isAuthoritative,
-                        idSelector = { it.id }
-                    )
-                    _pocketMoneyTransactions.value = reconciled.sortedWith(
-                        compareByDescending<PocketMoneyTransaction> { it.cycleNumber }
-                            .thenByDescending { extractPocketMoneySortKey(it) }
-                            .thenByDescending { it.id }
-                    )
-                    affectedStudentIds.forEach { stId ->
-                        reconcileCoveredPendingDebtsIfNeeded(stId)
-                        refreshStudentPocketMoneyAndDebtState(stId)
-                    }
-                }
-                core.getOrCreateFirestoreSimpRepo(core.appContext)?.let { repo ->
-                    core.ioScope.launch {
-                        repo.reconcileRemotePocketMoneyToRoom(
-                            remoteTxs = remoteTxs,
-                            pruneDeletedSynced = !isPersonalScope && isAuthoritative
+                val ctx = core.appContext
+                core.ioScope.launch {
+                    val unsyncedTxIds = ctx?.let { appCtx ->
+                        runCatching {
+                            AppDatabase.getDatabase(appCtx).pocketMoneyDao().getUnsyncedTransactions().map { it.id }.toSet()
+                        }.onFailure { err ->
+                            Log.w("PocketMoneyRepository", "Failed reading unsynced pocket money transactions", err)
+                        }.getOrDefault(emptySet())
+                    } ?: emptySet()
+                    val affectedStudentIds = mutableSetOf<String>()
+                    synchronized(pocketMoneyMutationLock) {
+                        val prevList = _pocketMoneyTransactions.value
+                        prevList.forEach { affectedStudentIds.add(it.studentId) }
+                        remoteTxs.forEach { affectedStudentIds.add(it.studentId) }
+                        val reconciled = reconcileCollectionSnapshot(
+                            localItems = prevList,
+                            remoteItems = remoteTxs,
+                            unsyncedLocalIds = unsyncedTxIds,
+                            isAuthoritativeFullSnapshot = isAuthoritative,
+                            idSelector = { it.id }
                         )
+                        _pocketMoneyTransactions.value = reconciled.sortedWith(
+                            compareByDescending<PocketMoneyTransaction> { it.cycleNumber }
+                                .thenByDescending { extractPocketMoneySortKey(it) }
+                                .thenByDescending { it.id }
+                        )
+                        affectedStudentIds.forEach { stId ->
+                            reconcileCoveredPendingDebtsIfNeeded(stId)
+                            refreshStudentPocketMoneyAndDebtState(stId)
+                        }
                     }
-                } ?: persistMissingPocketMoneyToRoom(remoteTxs)
-                core.refreshAutoSyncMetrics("Transaksi uang saku realtime tersinkron (${_pocketMoneyTransactions.value.size})")
-            } catch (_: Exception) {}
+                    core.getOrCreateFirestoreSimpRepo(ctx)?.reconcileRemotePocketMoneyToRoom(
+                        remoteTxs = remoteTxs,
+                        pruneDeletedSynced = !isPersonalScope && isAuthoritative
+                    ) ?: persistMissingPocketMoneyToRoom(remoteTxs)
+                    core.refreshAutoSyncMetrics("Transaksi uang saku realtime tersinkron (${_pocketMoneyTransactions.value.size})")
+                }
+            } catch (e: Exception) {
+                Log.w("PocketMoneyRepository", "Pocket money snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 17. Real-time RFID Cards Listener (scoped by studentId for Guardian/Student)
@@ -2889,7 +2889,9 @@ class PocketMoneyRepository(
                 )
                 _rfidCards.value = reconciledCards.associateBy { it.studentId }
                 core.refreshAutoSyncMetrics("Kartu RFID tersinkron (${_rfidCards.value.size})")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("PocketMoneyRepository", "RFID cards snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 17b. Real-time Pocket Money Control Policy & Weekly 2rb Settings Listener
@@ -2919,7 +2921,9 @@ class PocketMoneyRepository(
                         _manualWeeklyKasStudentIds.value = rawManualIds.mapNotNull { it as? String }.toSet()
                     }
                     core.refreshAutoSyncMetrics("Kebijakan uang saku tersinkron dari Cloud")
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w("PocketMoneyRepository", "Pocket money policy snapshot parse error", e)
+                }
             }
         activeListeners.add(policyReg)
 
@@ -2943,7 +2947,9 @@ class PocketMoneyRepository(
                         _studentPocketMoneyControlPolicies.value = remoteOverrides
                         core.refreshAutoSyncMetrics("Batas keluar uang saku per santri tersinkron (${remoteOverrides.size})")
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w("PocketMoneyRepository", "Student pocket money limits snapshot parse error", e)
+                }
             }
         activeListeners.add(studentLimitsReg)
 
@@ -2984,7 +2990,9 @@ class PocketMoneyRepository(
                             isAuthoritativeFullSnapshot = isAuthoritative,
                             idSelector = { it.id }
                         )
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        Log.w("PocketMoneyRepository", "Pocket money audit log snapshot parse error", e)
+                    }
                 }
             activeListeners.add(auditReg)
         }
@@ -3034,7 +3042,9 @@ class PocketMoneyRepository(
                     context = core.appContext,
                     isAuthoritativeFullSnapshot = isAuthoritative && !isPersonalScope
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("PocketMoneyRepository", "Pocket money notifications snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
     }
 }

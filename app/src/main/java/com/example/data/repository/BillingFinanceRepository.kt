@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
@@ -582,7 +581,9 @@ class BillingFinanceRepository(
                     data["proofImageUri"] = remoteProofUrl
                 }
                 core.getNamedFirestore()?.collection("payment_proofs")?.document(proof.id)?.set(data, SetOptions.merge())
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("BillingFinanceRepo", "Gagal menyinkronkan bukti pembayaran ke Firestore", e)
+            }
         }
     }
 
@@ -1299,31 +1300,31 @@ class BillingFinanceRepository(
                     )
                 }
                 if (remoteInvoices.isNotEmpty() || isAuthoritative) {
-                    val unsyncedInvoiceIds = core.appContext?.let { ctx ->
-                        runCatching {
-                            runBlocking {
+                    core.ioScope.launch {
+                        val unsyncedInvoiceIds = core.appContext?.let { ctx ->
+                            runCatching {
                                 AppDatabase.getDatabase(ctx).invoiceDao().getUnsyncedInvoices().map { it.id }.toSet()
-                            }
-                        }.getOrDefault(emptySet())
-                    } ?: emptySet()
-                    _invoices.value = reconcileCollectionSnapshot(
-                        localItems = _invoices.value,
-                        remoteItems = remoteInvoices,
-                        unsyncedLocalIds = unsyncedInvoiceIds,
-                        isAuthoritativeFullSnapshot = !isPersonalScope && isAuthoritative,
-                        idSelector = { it.id }
-                    )
-                    core.getOrCreateFirestoreSimpRepo(core.appContext)?.let { repo ->
-                        core.ioScope.launch {
-                            repo.reconcileRemoteInvoicesToRoom(
-                                remoteInvoices = remoteInvoices,
-                                pruneDeletedSynced = !isPersonalScope && isAuthoritative
-                            )
-                        }
-                    } ?: persistMissingInvoicesToRoom(remoteInvoices)
-                    core.refreshAutoSyncMetrics("Sinkronisasi real-time tagihan dari Cloud (${_invoices.value.size} tagihan)")
+                            }.onFailure { err ->
+                                Log.w("BillingFinanceRepo", "Gagal membaca antrean unsynced tagihan lokal", err)
+                            }.getOrDefault(emptySet())
+                        } ?: emptySet()
+                        _invoices.value = reconcileCollectionSnapshot(
+                            localItems = _invoices.value,
+                            remoteItems = remoteInvoices,
+                            unsyncedLocalIds = unsyncedInvoiceIds,
+                            isAuthoritativeFullSnapshot = !isPersonalScope && isAuthoritative,
+                            idSelector = { it.id }
+                        )
+                        core.getOrCreateFirestoreSimpRepo(core.appContext)?.reconcileRemoteInvoicesToRoom(
+                            remoteInvoices = remoteInvoices,
+                            pruneDeletedSynced = !isPersonalScope && isAuthoritative
+                        ) ?: persistMissingInvoicesToRoom(remoteInvoices)
+                        core.refreshAutoSyncMetrics("Sinkronisasi real-time tagihan dari Cloud (${_invoices.value.size} tagihan)")
+                    }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("BillingFinanceRepo", "Gagal memproses snapshot koleksi tagihan", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 16. Real-time Operational Expenses Listener (Staff/Treasurer/Admin only)
@@ -1360,7 +1361,9 @@ class BillingFinanceRepository(
                         )
                         core.refreshAutoSyncMetrics("Kas Operasional tersinkron (${_operationalExpenses.value.size})")
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w("BillingFinanceRepo", "Gagal memproses snapshot kas operasional", e)
+                }
             }
             activeListeners.add(expensesReg)
         }
@@ -1403,7 +1406,9 @@ class BillingFinanceRepository(
                     )
                     core.refreshAutoSyncMetrics("Kwitansi Digital tersinkron (${_receipts.value.size})")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("BillingFinanceRepo", "Gagal memproses snapshot kwitansi digital", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 19. Real-time Payment Proofs Listener (scoped to linkedStudentId for Guardian/Student)
@@ -1456,7 +1461,9 @@ class BillingFinanceRepository(
                     )
                     core.refreshAutoSyncMetrics("Bukti Bayar tersinkron (${_paymentProofs.value.size})")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("BillingFinanceRepo", "Gagal memproses snapshot bukti bayar", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 20c. Payment Gateway Transactions Listener (scoped to linkedStudentId for Guardian/Student)
@@ -1529,7 +1536,9 @@ class BillingFinanceRepository(
                     }
                     core.refreshAutoSyncMetrics("Status Midtrans Payment Gateway realtime tersinkron (${_paymentGatewayTransactions.value.size})")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("BillingFinanceRepo", "Gagal memproses snapshot transaksi payment gateway", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // 24. Real-time Monthly Tariff Listener
@@ -1584,7 +1593,9 @@ class BillingFinanceRepository(
                         }
                     }
                     core.refreshAutoSyncMetrics("Tarif bulanan tersinkron dari Cloud (${remoteConfig.monthYearLabel})")
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w("BillingFinanceRepo", "Gagal memproses snapshot tarif bulanan", e)
+                }
             }
         activeListeners.add(monthlyTariffReg)
     }

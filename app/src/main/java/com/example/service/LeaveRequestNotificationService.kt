@@ -309,10 +309,22 @@ class LeaveRequestNotificationService {
                 )
                 .build()
 
-            NotificationManagerCompat.from(context).notify(
-                ("leave_${request.id}").hashCode(),
-                notification
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ActivityCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return@runCatching
+            }
+            try {
+                NotificationManagerCompat.from(context).notify(
+                    ("leave_${request.id}").hashCode(),
+                    notification
+                )
+            } catch (_: SecurityException) {
+                // Permission may have been revoked between check and notify.
+            }
         }
     }
 

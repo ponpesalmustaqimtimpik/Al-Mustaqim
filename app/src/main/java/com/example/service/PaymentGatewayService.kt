@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.tasks.await
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Response
@@ -99,12 +101,14 @@ interface MidtransBackendApi {
     @POST("checkout")
     suspend fun createCheckout(
         @Header("Accept") accept: String = "application/json",
+        @Header("Authorization") authorization: String? = null,
         @Body request: MidtransBackendCheckoutRequest
     ): Response<MidtransBackendCheckoutResponse>
 
     @GET("status/{orderId}")
     suspend fun getTransactionStatus(
         @Header("Accept") accept: String = "application/json",
+        @Header("Authorization") authorization: String? = null,
         @Path("orderId") orderId: String
     ): Response<MidtransStatusResponse>
 }
@@ -261,13 +265,46 @@ class PaymentGatewayService {
 
     fun getEnvironmentLabel(): String = if (isProductionMode()) "Production Live" else "Midtrans Sandbox"
 
+    @Volatile
+    private var cachedApiBaseUrl: String = ""
+    @Volatile
+    private var cachedApi: MidtransBackendApi? = null
+    private val apiLock = Any()
+
     private fun backendApi(): MidtransBackendApi {
-        return Retrofit.Builder()
-            .baseUrl(resolvedBackendBaseUrl())
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(MidtransBackendApi::class.java)
+        val baseUrl = resolvedBackendBaseUrl()
+        cachedApi?.let { existing ->
+            if (cachedApiBaseUrl == baseUrl) return existing
+        }
+        return synchronized(apiLock) {
+            val current = cachedApi
+            if (current != null && cachedApiBaseUrl == baseUrl) {
+                current
+            } else {
+                val created = Retrofit.Builder()
+                    .baseUrl(baseUrl)
+                    .client(okHttpClient)
+                    .addConverterFactory(MoshiConverterFactory.create(moshi))
+                    .build()
+                    .create(MidtransBackendApi::class.java)
+                cachedApiBaseUrl = baseUrl
+                cachedApi = created
+                created
+            }
+        }
+    }
+
+    private suspend fun buildBearerAuthHeader(): String? {
+        return try {
+            val user = FirebaseAuth.getInstance().currentUser ?: return null
+            val token = user.getIdToken(false).await().token
+            token?.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to attach Firebase ID token to Midtrans request", e)
+            null
+        }
     }
 
     internal fun buildCheckoutRequest(
@@ -279,7 +316,8 @@ class PaymentGatewayService {
     ): Pair<String, MidtransBackendCheckoutRequest> {
         val amount = invoice.remainingBalance
         val cleanInv = invoice.invoiceNumber.replace(Regex("[^A-Za-z0-9-]"), "").take(16)
-        val orderId = "NISWA-${cleanInv}-${System.currentTimeMillis().toString().takeLast(6)}"
+        val suffix = UUID.randomUUID().toString().replace("-", "").take(10)
+        val orderId = "NISWA-${cleanInv}-${suffix}"
         val safeTitle = invoice.title.take(48).ifBlank { "Pembayaran Pesantren" }
         val safePayer = invoice.guardianName.ifBlank { invoice.studentName }.take(40)
         val isTopUp = invoice.id.startsWith("inv_topup_") ||
@@ -339,7 +377,8 @@ class PaymentGatewayService {
         )
 
         return@withContext try {
-            val response = backendApi().createCheckout(request = req)
+            val authHeader = buildBearerAuthHeader()
+            val response = backendApi().createCheckout(authorization = authHeader, request = req)
             val body = response.body()
             val resolvedToken = body?.snapToken ?: body?.token.orEmpty()
             val resolvedRedirect = body?.redirectUrl ?: body?.qrUrl.orEmpty()
@@ -369,7 +408,7 @@ class PaymentGatewayService {
                         redirectUrl = resolvedRedirect,
                         qrStringOrUrl = resolvedQr,
                         vaNumber = resolvedVa,
-                        status = mapMidtransStatus(body.transactionStatus),
+                        status = mapMidtransStatus(body.transactionStatus, null),
                         paymentTypeRaw = body.paymentType ?: channel.midtransPaymentType,
                         isSandbox = !isProductionMode(),
                         createdAt = SimpRepository.currentDateFormatted(),
@@ -409,10 +448,11 @@ class PaymentGatewayService {
             return@withContext Result.failure(IllegalStateException(configError))
         }
         return@withContext try {
-            val response = backendApi().getTransactionStatus(orderId = orderId)
+            val authHeader = buildBearerAuthHeader()
+            val response = backendApi().getTransactionStatus(authorization = authHeader, orderId = orderId)
             val body = response.body()
             if (response.isSuccessful && body != null) {
-                Result.success(mapMidtransStatus(body.transactionStatus))
+                Result.success(mapMidtransStatus(body.transactionStatus, body.fraudStatus))
             } else {
                 val errText = response.errorBody()?.string().orEmpty()
                 Result.failure(
@@ -437,9 +477,19 @@ class PaymentGatewayService {
         }
     }
 
-    fun mapMidtransStatus(rawStatus: String?): GatewayTransactionStatus {
-        return when (rawStatus?.lowercase()) {
-            "settlement", "capture", "success" -> GatewayTransactionStatus.SETTLEMENT
+    fun mapMidtransStatus(
+        rawStatus: String?,
+        fraudStatus: String? = null
+    ): GatewayTransactionStatus {
+        val status = rawStatus?.trim()?.lowercase()
+        val fraud = fraudStatus?.trim()?.lowercase()
+        return when (status) {
+            "settlement", "success" -> GatewayTransactionStatus.SETTLEMENT
+            "capture" -> when (fraud) {
+                "challenge" -> GatewayTransactionStatus.PENDING
+                "deny" -> GatewayTransactionStatus.CANCEL
+                else -> GatewayTransactionStatus.SETTLEMENT
+            }
             "expire" -> GatewayTransactionStatus.EXPIRE
             "cancel", "deny" -> GatewayTransactionStatus.CANCEL
             "failure" -> GatewayTransactionStatus.FAILURE

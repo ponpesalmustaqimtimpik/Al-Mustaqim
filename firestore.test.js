@@ -659,6 +659,79 @@ test("Discipline takziran notifications (pesantren_data/al_mustaqim/discipline_n
   await assertFails(ownNotifRef(guardianDb).delete());
 });
 
+test("Security hardening: missing profile fails closed, leave spoofing blocked, pocket money limits scoped, and tbl_ppdb enforced", async () => {
+  await seedRoles();
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db
+      .collection("pesantren_data")
+      .doc("al_mustaqim")
+      .collection("student_pocket_money_limits")
+      .doc("san_002")
+      .set({ dailyLimit: 15000, weeklyLimit: 75000 });
+    await db.collection("tbl_ppdb").doc("ppdb_001").set({
+      id: "ppdb_001",
+      fullName: "Calon Santri",
+      status: "MENUNGGU_VERIFIKASI",
+    });
+  });
+
+  const orphanDb = testEnv.authenticatedContext("no_profile_uid").firestore();
+  const guardianDb = testEnv.authenticatedContext(GUARDIAN_UID).firestore();
+  const officerDb = testEnv.authenticatedContext(OFFICER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  // Akun tanpa dokumen profil wajib gagal tertutup (isUserActive() == false)
+  await assertFails(orphanDb.collection("students").doc("san_001").get());
+  await assertFails(orphanDb.collection("leave_requests").doc("lev_orphan").set({
+    studentId: "san_001",
+    status: "PENDING",
+  }));
+
+  // Wali tidak boleh mengajukan izin untuk santri lain atau langsung berstatus APPROVED
+  await assertFails(guardianDb.collection("leave_requests").doc("lev_other_child").set({
+    studentId: "san_002",
+    status: "PENDING",
+  }));
+  await assertFails(guardianDb.collection("leave_requests").doc("lev_self_approved").set({
+    studentId: "san_001",
+    status: "APPROVED",
+  }));
+
+  // Batas uang saku san_002 tidak boleh dibaca wali dari san_001
+  await assertFails(
+    guardianDb
+      .collection("pesantren_data")
+      .doc("al_mustaqim")
+      .collection("student_pocket_money_limits")
+      .doc("san_002")
+      .get()
+  );
+  await assertSucceeds(
+    officerDb
+      .collection("pesantren_data")
+      .doc("al_mustaqim")
+      .collection("student_pocket_money_limits")
+      .doc("san_002")
+      .get()
+  );
+
+  // tbl_ppdb: pengguna terautentikasi hanya boleh create berstatus MENUNGGU_VERIFIKASI; baca/update/hapus hanya Admin/Staff
+  await assertSucceeds(guardianDb.collection("tbl_ppdb").doc("ppdb_new").set({
+    fullName: "Pendaftar Baru",
+    status: "MENUNGGU_VERIFIKASI",
+  }));
+  await assertFails(guardianDb.collection("tbl_ppdb").doc("ppdb_cheat").set({
+    fullName: "Pendaftar Curang",
+    status: "LULUS_SELEKSI",
+  }));
+  await assertFails(guardianDb.collection("tbl_ppdb").doc("ppdb_001").get());
+  await assertFails(guardianDb.collection("tbl_ppdb").doc("ppdb_001").update({ status: "LULUS_SELEKSI" }));
+  await assertSucceeds(adminDb.collection("tbl_ppdb").doc("ppdb_001").get());
+  await assertSucceeds(adminDb.collection("tbl_ppdb").doc("ppdb_001").update({ status: "TERVERIFIKASI" }));
+});
+
 test("Default catch-all deny blocks unknown collections", async () => {
   await seedRoles();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();

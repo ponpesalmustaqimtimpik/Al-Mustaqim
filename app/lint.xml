@@ -5,7 +5,7 @@
     <issue id="GradleDependency" severity="ignore" />
     <issue id="NewerVersionAvailable" severity="ignore" />
     <issue id="UseKtx" severity="ignore" />
-    <issue id="DefaultLocale" severity="ignore" />
+    <issue id="DefaultLocale" severity="warning" />
     <issue id="IconLauncherShape" severity="ignore" />
     <issue id="IconLocation" severity="ignore" />
     <issue id="ObsoleteSdkInt" severity="ignore" />

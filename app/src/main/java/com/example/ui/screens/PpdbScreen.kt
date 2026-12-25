@@ -26,6 +26,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -830,7 +833,7 @@ private fun PpdbApplicantCard(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.testTag("ppdb_wa_button_${applicant.registrationNumber}")
                     ) {
-                        Icon(Icons.Default.Chat, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("WhatsApp", fontSize = 11.sp, color = EmeraldPrimary)
                     }
@@ -1467,7 +1470,7 @@ private fun PpdbRegistrationFormTab(
                 if (isSubmitting) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = PitchBlackBackground)
                 } else {
-                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Kirim Pendaftaran Santri Baru", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
@@ -1571,7 +1574,7 @@ private fun PpdbStatusTrackingTab(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().testTag("ppdb_tracking_search_button")
                     ) {
-                        Icon(Icons.Default.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Periksa Status Pendaftaran", fontWeight = FontWeight.Bold)
                     }
@@ -1884,7 +1887,7 @@ private fun PpdbDigitalTrackingResultCard(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("WhatsApp", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                 }
@@ -2273,7 +2276,7 @@ private fun PpdbContactCard(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("WhatsApp", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }

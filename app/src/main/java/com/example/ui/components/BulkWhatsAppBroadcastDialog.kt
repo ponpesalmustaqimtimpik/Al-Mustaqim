@@ -3,7 +3,10 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.Log
 import android.widget.Toast
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -52,8 +55,48 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+
+private const val WA_TAG = "BulkWhatsAppBroadcast"
+
+private fun getSecureWaPrefs(context: Context): android.content.SharedPreferences? {
+    return try {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            "simp_wa_gateway_secure_prefs",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    } catch (e: Exception) {
+        Log.e(WA_TAG, "Failed to initialize EncryptedSharedPreferences for WA gateway", e)
+        null
+    }
+}
+
+private fun escapeCsvCell(raw: String): String {
+    val trimmedLeading = raw.trimStart()
+    val neutralized = if (
+        trimmedLeading.startsWith("=") ||
+        trimmedLeading.startsWith("+") ||
+        trimmedLeading.startsWith("-") ||
+        trimmedLeading.startsWith("@") ||
+        raw.startsWith("\t") ||
+        raw.startsWith("\r")
+    ) {
+        "'$raw"
+    } else {
+        raw
+    }
+    return "\"" + neutralized.replace("\"", "\"\"") + "\""
+}
 
 enum class WaNotificationCategory(
     val id: String,
@@ -390,11 +433,21 @@ fun BulkWhatsAppBroadcastDialog(
     val prefs = remember(context) {
         context.getSharedPreferences("simp_wa_gateway_prefs", Context.MODE_PRIVATE)
     }
+    val securePrefs = remember(context) {
+        getSecureWaPrefs(context)
+    }
     var webhookUrl by remember {
         mutableStateOf(prefs.getString("webhook_url", "https://api.fonnte.com/send") ?: "https://api.fonnte.com/send")
     }
     var webhookApiKey by remember {
-        mutableStateOf(prefs.getString("webhook_api_key", "") ?: "")
+        val legacyKey = prefs.getString("webhook_api_key", "") ?: ""
+        val storedSecureKey = securePrefs?.getString("webhook_api_key", "") ?: ""
+        val initial = if (storedSecureKey.isNotBlank()) storedSecureKey else legacyKey
+        if (legacyKey.isNotBlank() && securePrefs != null) {
+            securePrefs.edit { putString("webhook_api_key", legacyKey) }
+            prefs.edit { remove("webhook_api_key") }
+        }
+        mutableStateOf(initial)
     }
     var showWebhookSection by remember { mutableStateOf(false) }
     var isSendingWebhook by remember { mutableStateOf(false) }
@@ -419,33 +472,69 @@ fun BulkWhatsAppBroadcastDialog(
                 val bal = getStudentBalance(st.id)
                 val inv = getStudentUnpaidInvoice(st.id)?.remainingBalance ?: 0L
                 val msg = buildMessageForStudent(st)
-                val escMsg = "\"" + msg.replace("\"", "\"\"") + "\""
-                appendLine("${idx + 1},\"${st.nis}\",\"${st.fullName}\",\"${st.className}\",\"${st.roomName}\",\"${st.guardianName}\",\"${st.guardianPhone}\",$bal,$inv,$escMsg")
+                appendLine(
+                    listOf(
+                        (idx + 1).toString(),
+                        escapeCsvCell(st.nis),
+                        escapeCsvCell(st.fullName),
+                        escapeCsvCell(st.className),
+                        escapeCsvCell(st.roomName),
+                        escapeCsvCell(st.guardianName),
+                        escapeCsvCell(st.guardianPhone),
+                        bal.toString(),
+                        inv.toString(),
+                        escapeCsvCell(msg)
+                    ).joinToString(",")
+                )
             }
         }
     }
 
     val generateBulkJson: () -> String = {
-        val items = chosenStudents.map { st ->
+        val array = JSONArray()
+        chosenStudents.forEach { st ->
             val bal = getStudentBalance(st.id)
             val inv = getStudentUnpaidInvoice(st.id)?.remainingBalance ?: 0L
             val phone = WhatsAppIntentDispatcher.normalizePhoneNumber(st.guardianPhone)
             val msg = buildMessageForStudent(st)
-            val escMsg = msg.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
-            """{"nis":"${st.nis}","studentName":"${st.fullName}","className":"${st.className}","guardianName":"${st.guardianName}","phone":"$phone","pocketBalance":$bal,"unpaidInvoice":$inv,"category":"${selectedCategory.id}","message":"$escMsg"}"""
+            array.put(
+                JSONObject().apply {
+                    put("nis", st.nis)
+                    put("studentName", st.fullName)
+                    put("className", st.className)
+                    put("guardianName", st.guardianName)
+                    put("phone", phone)
+                    put("pocketBalance", bal)
+                    put("unpaidInvoice", inv)
+                    put("category", selectedCategory.id)
+                    put("message", msg)
+                }
+            )
         }
-        "[\n  " + items.joinToString(",\n  ") + "\n]"
+        array.toString(2)
     }
 
     val triggerWebhookBroadcast: () -> Unit = {
+        val cleanUrl = webhookUrl.trim()
+        val parsedUri = runCatching { URI(cleanUrl) }.getOrNull()
+        val isHttpsValid = parsedUri?.scheme.equals("https", ignoreCase = true) && !parsedUri?.host.isNullOrBlank()
         if (chosenStudents.isEmpty()) {
             Toast.makeText(context, "Pilih minimal satu penerima", Toast.LENGTH_SHORT).show()
-        } else if (webhookUrl.isBlank()) {
+        } else if (cleanUrl.isBlank()) {
             Toast.makeText(context, "Masukkan URL Webhook", Toast.LENGTH_SHORT).show()
+        } else if (!isHttpsValid) {
+            Toast.makeText(context, "URL Webhook wajib menggunakan HTTPS yang valid", Toast.LENGTH_LONG).show()
         } else {
             prefs.edit {
-                putString("webhook_url", webhookUrl)
-                putString("webhook_api_key", webhookApiKey)
+                putString("webhook_url", cleanUrl)
+                remove("webhook_api_key")
+            }
+            if (securePrefs != null) {
+                securePrefs.edit {
+                    putString("webhook_api_key", webhookApiKey.trim())
+                }
+            } else {
+                Log.w(WA_TAG, "EncryptedSharedPreferences unavailable; API key kept in memory only.")
             }
 
             isSendingWebhook = true
@@ -1422,31 +1511,51 @@ private fun sendSingleWebhookMessage(
     targetPhone: String,
     message: String
 ): Boolean {
+    var conn: HttpURLConnection? = null
     return try {
-        val url = URL(endpointUrl)
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        conn.setRequestProperty("Accept", "application/json")
-        if (apiKey.isNotBlank()) {
-            conn.setRequestProperty("Authorization", apiKey)
-            conn.setRequestProperty("token", apiKey)
-            conn.setRequestProperty("api-key", apiKey)
+        val parsedUri = URI(endpointUrl.trim())
+        if (!parsedUri.scheme.equals("https", ignoreCase = true) || parsedUri.host.isNullOrBlank()) {
+            Log.w(WA_TAG, "Blocked non-HTTPS or invalid webhook URL")
+            return false
         }
-        conn.doOutput = true
-        conn.connectTimeout = 10000
-        conn.readTimeout = 10000
+        val url = URL(endpointUrl.trim())
+        conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "application/json")
+            val trimmedKey = apiKey.trim()
+            if (trimmedKey.isNotEmpty()) {
+                setRequestProperty("Authorization", "Bearer $trimmedKey")
+            }
+            doOutput = true
+            instanceFollowRedirects = false
+            connectTimeout = 10000
+            readTimeout = 10000
+        }
 
-        val escapedMessage = message.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
-        val jsonBody = """{"target":"$targetPhone","phone":"$targetPhone","number":"$targetPhone","receiver":"$targetPhone","message":"$escapedMessage","text":"$escapedMessage"}"""
+        val jsonBody = JSONObject().apply {
+            put("target", targetPhone)
+            put("phone", targetPhone)
+            put("number", targetPhone)
+            put("receiver", targetPhone)
+            put("message", message)
+            put("text", message)
+        }.toString()
 
         conn.outputStream.use { os ->
             os.write(jsonBody.toByteArray(Charsets.UTF_8))
         }
 
         val code = conn.responseCode
-        code in 200..299
-    } catch (_: Exception) {
+        val ok = code in 200..299
+        if (!ok) {
+            Log.w(WA_TAG, "Webhook broadcast failed with HTTP $code")
+        }
+        ok
+    } catch (e: Exception) {
+        Log.w(WA_TAG, "Webhook broadcast request error", e)
         false
+    } finally {
+        conn?.disconnect()
     }
 }

@@ -1,8 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="shared_pdfs" path="shared_pdfs/" />
-    <cache-path name="reports_cache" path="." />
-    <files-path name="reports_files" path="." />
-    <external-files-path name="external_files" path="." />
-    <external-cache-path name="external_cache" path="." />
+    <cache-path name="dapur_santri" path="dapur_santri/" />
+    <cache-path name="cache_laporan_presensi" path="laporan_presensi/" />
+    <cache-path name="cache_jadwal_piket" path="jadwal_piket/" />
+    <cache-path name="cache_kwitansi" path="kwitansi/" />
+    <cache-path name="cache_laporan_audit" path="laporan_audit/" />
+    <cache-path name="cache_raport" path="raport/" />
+    <cache-path name="cache_raport_tahfidz" path="raport_tahfidz/" />
+    <cache-path name="cache_buku_induk_santri" path="buku_induk_santri/" />
+    <cache-path name="cache_kts" path="kts/" />
+    <cache-path name="cache_mudik_manifest" path="mudik_manifest/" />
+    <cache-path name="cache_laporan_wali" path="laporan_wali/" />
+    <files-path name="santri_photos" path="santri_photos/" />
+    <files-path name="app_photos" path="app_photos/" />
+    <files-path name="firestore_exports" path="firestore_exports/" />
+    <external-files-path name="ext_laporan_presensi" path="laporan_presensi/" />
+    <external-files-path name="ext_jadwal_piket" path="jadwal_piket/" />
+    <external-files-path name="ext_kwitansi" path="kwitansi/" />
+    <external-files-path name="ext_laporan_audit" path="laporan_audit/" />
+    <external-files-path name="ext_raport" path="raport/" />
+    <external-files-path name="ext_raport_tahfidz" path="raport_tahfidz/" />
+    <external-files-path name="ext_buku_induk_santri" path="buku_induk_santri/" />
+    <external-files-path name="ext_kts" path="kts/" />
+    <external-files-path name="ext_mudik_manifest" path="mudik_manifest/" />
+    <external-files-path name="ext_laporan_wali" path="laporan_wali/" />
 </paths>

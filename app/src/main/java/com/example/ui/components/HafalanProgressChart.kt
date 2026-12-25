@@ -26,6 +26,7 @@ import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.GoldDark
+import java.util.Locale
 
 @Composable
 fun HafalanProgressChart(
@@ -81,7 +82,7 @@ fun HafalanProgressChart(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Persentase Selesai: ${String.format("%.1f", progressPercentage)}%",
+                        text = "Persentase Selesai: ${String.format(Locale.US, "%.1f", progressPercentage)}%",
                         color = GoldAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold

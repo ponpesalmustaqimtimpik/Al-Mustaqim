@@ -850,7 +850,17 @@ class DapurSantriStore(context: Context) {
 
     fun verifyAccessPassword(candidate: String): Boolean {
         val storedHash = prefs.getString(KEY_PASSWORD_HASH, null) ?: DEFAULT_PASSWORD_HASH
-        return hashPassword(candidate) == storedHash
+        val actualBytes = hashPassword(candidate).toByteArray(Charsets.UTF_8)
+        val expectedBytes = storedHash.toByteArray(Charsets.UTF_8)
+        return MessageDigest.isEqual(actualBytes, expectedBytes)
+    }
+
+    fun isUsingDefaultPassword(): Boolean {
+        val storedHash = prefs.getString(KEY_PASSWORD_HASH, null) ?: return true
+        return MessageDigest.isEqual(
+            storedHash.toByteArray(Charsets.UTF_8),
+            DEFAULT_PASSWORD_HASH.toByteArray(Charsets.UTF_8)
+        )
     }
 
     fun changeAccessPassword(currentPassword: String, newPassword: String): Result<Unit> {

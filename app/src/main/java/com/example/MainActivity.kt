@@ -149,11 +149,10 @@ fun AppRoot(
             }
         }
 
-        // Mulai auto-simpan & sinkronisasi Cloud sejak awal aplikasi dibuka tanpa memicu dialog kredensial otomatis.
+        // Pulihkan preferensi tema saat aplikasi dibuka; sinkronisasi cloud baru dimulai setelah sesi terautentikasi.
         LaunchedEffect(Unit) {
             runCatching {
                 viewModel.restoreThemePaletteFromPrefs(context)
-                viewModel.startAutoSync(context)
             }
         }
 
@@ -170,6 +169,11 @@ fun AppRoot(
                 }
             )
         } else {
+            LaunchedEffect(isAuthenticatedSession) {
+                runCatching {
+                    viewModel.startAutoSync(context)
+                }
+            }
             SimpApp(
                 viewModel = viewModel,
                 pendingTopUpStudentId = pendingTopUpStudentId,

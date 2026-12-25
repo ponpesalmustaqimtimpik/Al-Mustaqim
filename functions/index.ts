@@ -1,5 +1,15 @@
 /**
- * NISWA (SIMP Al-Mustaqim) — Firebase Cloud Functions (Midtrans Webhook)
+ * NISWA (SIMP Al-Mustaqim) — Firebase Cloud Functions Gen 2 (Canonical Backend)
+ *
+ * Menyediakan 3 ekspor utama:
+ * 1) `createTransaction`: Endpoint terautentikasi untuk membuat transaksi Midtrans Snap / Core API (QRIS & BRI VA)
+ *    menggunakan MIDTRANS_SERVER_KEY dari Secret Manager tanpa mengekspos kunci ke APK.
+ * 2) `midtransWebhook`: Callback resmi Midtrans untuk verifikasi signature SHA-512 dan pembaruan atomik Firestore:
+ *    - `payment_gateway_transactions/{orderId}`
+ *    - `pocket_money_transactions/pm_gw_{orderId}` & `students/{studentId}.pocketMoneyBalance` (untuk Top-Up)
+ *    - `invoices/{invoiceId}` -> status `LUNAS` / `SEBAGIAN` (untuk Syahriah / Tagihan)
+ *    - `receipts/KWT-GW-{orderId}` (kuitansi digital otomatis)
+ * 3) `midtransProxy`: Express router gabungan (`/createTransaction`, `/checkout`, `/status/:orderId`, `/midtrans-webhook`).
  *
  * Variabel Lingkungan Wajib (lihat `functions/.env.example` & Firebase Secret Manager):
  * - MIDTRANS_SERVER_KEY    : (Secret) Server Key Midtrans (SB-Mid-server-* Sandbox / Mid-server-* Production)
@@ -7,6 +17,7 @@
  * - MIDTRANS_IS_PRODUCTION : "false" (Sandbox) atau "true" (Production Live)
  * - MIDTRANS_WEBHOOK_URL   : URL endpoint publik fungsi ini yang didaftarkan di Dashboard Midtrans
  * - FIRESTORE_DATABASE_ID  : ID named Firestore database pondok
+ * - ALLOWED_ORIGINS        : Daftar origin CORS dipisahkan koma (opsional; kosong = tolak origin browser lintas domain)
  */
 import * as crypto from "crypto";
 import cors from "cors";
@@ -24,6 +35,24 @@ const FIRESTORE_DATABASE_ID =
 const MIDTRANS_IS_PRODUCTION =
   String(process.env.MIDTRANS_IS_PRODUCTION || "false").toLowerCase() === "true";
 const MIDTRANS_WEBHOOK_URL = (process.env.MIDTRANS_WEBHOOK_URL || "").trim();
+const BOOTSTRAP_SUPER_ADMIN_EMAIL = "ponpesalmustaqimtimpik@gmail.com";
+
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const STAFF_ROLES = new Set([
+  "SUPER_ADMIN",
+  "ADMIN",
+  "TREASURER",
+  "BENDAHARA",
+  "STUDENT_OFFICER",
+  "PENGURUS",
+  "TEACHER",
+  "GURU",
+  "DIRECTOR",
+]);
 
 const db = admin.firestore();
 if (FIRESTORE_DATABASE_ID && FIRESTORE_DATABASE_ID !== "(default)") {
@@ -33,19 +62,22 @@ if (FIRESTORE_DATABASE_ID && FIRESTORE_DATABASE_ID !== "(default)") {
   } as admin.firestore.Settings);
 }
 
-interface MidtransWebhookPayload {
-  order_id?: string;
-  status_code?: string | number;
-  gross_amount?: string | number;
-  signature_key?: string;
-  transaction_status?: string;
-  fraud_status?: string;
-  payment_type?: string;
-  transaction_id?: string;
-  custom_field1?: string;
-  custom_field2?: string;
-  custom_field3?: string;
-  student_id?: string;
+interface MidtransConfig {
+  serverKey: string;
+  clientKey: string;
+  isProduction: boolean;
+  webhookUrl: string;
+  snapBaseUrl: string;
+  apiBaseUrl: string;
+}
+
+interface AuthenticatedCaller {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  role: string;
+  isActive: boolean;
+  linkedStudentId: string;
 }
 
 class HttpError extends Error {
@@ -57,28 +89,46 @@ class HttpError extends Error {
   }
 }
 
+function resolveMidtransConfig(isProductionOverride?: boolean): MidtransConfig {
+  const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+  const clientKey = (process.env.MIDTRANS_CLIENT_KEY || "").trim();
+  const webhookUrl = (process.env.MIDTRANS_WEBHOOK_URL || "").trim();
+  // Jika server dikonfigurasi ke Production, kunci mode Production (cegah downgrade dari request client).
+  const isProduction = MIDTRANS_IS_PRODUCTION
+    ? true
+    : typeof isProductionOverride === "boolean"
+      ? isProductionOverride
+      : false;
+
+  return {
+    serverKey,
+    clientKey,
+    isProduction,
+    webhookUrl,
+    snapBaseUrl: isProduction
+      ? "https://app.midtrans.com"
+      : "https://app.sandbox.midtrans.com",
+    apiBaseUrl: isProduction
+      ? "https://api.midtrans.com"
+      : "https://api.sandbox.midtrans.com",
+  };
+}
+
+function buildBasicAuthHeader(serverKey: string): string {
+  const token = Buffer.from(`${serverKey}:`, "utf8").toString("base64");
+  return `Basic ${token}`;
+}
+
 function sanitizeAmount(rawAmount: unknown): number {
   const parsed = Number(rawAmount);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return 0;
-  }
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
   return Math.round(parsed);
 }
 
 function formatIndonesianDate(date = new Date()): string {
   const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "Mei",
-    "Jun",
-    "Jul",
-    "Agu",
-    "Sep",
-    "Okt",
-    "Nov",
-    "Des",
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
   ];
   const dd = String(date.getDate()).padStart(2, "0");
   const mmm = months[date.getMonth()] || "Jan";
@@ -86,10 +136,10 @@ function formatIndonesianDate(date = new Date()): string {
   return `${dd} ${mmm} ${yyyy}`;
 }
 
-/**
- * Memverifikasi signature SHA-512 resmi Midtrans:
- * SHA512(order_id + status_code + gross_amount + ServerKey)
- */
+function isSafeOrderId(orderId: string): boolean {
+  return /^[A-Za-z0-9._-]{3,80}$/.test(orderId);
+}
+
 function verifyMidtransSignature(
   orderId: string,
   statusCode: string,
@@ -110,15 +160,10 @@ function verifyMidtransSignature(
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
 
-/**
- * Mengembalikan true jika status Midtrans menandakan dana sukses masuk
- * ('settlement' atau 'capture' tanpa status fraud 'challenge'/'deny').
- */
 function isSettledMidtransStatus(transactionStatus: string, fraudStatus: string): boolean {
   const normalizedStatus = transactionStatus.trim().toLowerCase();
   const normalizedFraud = fraudStatus.trim().toLowerCase();
-
-  if (normalizedStatus === "settlement") {
+  if (normalizedStatus === "settlement" || normalizedStatus === "success") {
     return true;
   }
   if (normalizedStatus === "capture") {
@@ -131,53 +176,412 @@ function mapGatewayStatus(
   transactionStatus: string,
   fraudStatus: string
 ): "PENDING" | "SETTLEMENT" | "EXPIRE" | "CANCEL" | "FAILURE" {
-  if (isSettledMidtransStatus(transactionStatus, fraudStatus)) {
+  const normalizedStatus = transactionStatus.trim().toLowerCase();
+  const normalizedFraud = fraudStatus.trim().toLowerCase();
+  if (normalizedStatus === "capture") {
+    if (normalizedFraud === "deny") return "CANCEL";
+    if (normalizedFraud === "challenge") return "PENDING";
     return "SETTLEMENT";
   }
-  const normalized = transactionStatus.trim().toLowerCase();
-  if (normalized === "expire") return "EXPIRE";
-  if (normalized === "cancel" || normalized === "deny") return "CANCEL";
-  if (normalized === "failure") return "FAILURE";
+  if (normalizedStatus === "settlement" || normalizedStatus === "success") return "SETTLEMENT";
+  if (normalizedStatus === "expire") return "EXPIRE";
+  if (normalizedStatus === "cancel" || normalizedStatus === "deny") return "CANCEL";
+  if (normalizedStatus === "failure") return "FAILURE";
   return "PENDING";
 }
 
-/**
- * Mencari dokumen santri di koleksi `students` berdasarkan ID dokumen, field `id`, atau `nis`.
- */
+function isTopUpTransaction(purposeType: string, invoiceId: string, itemTitle: string): boolean {
+  const upperPurpose = purposeType.trim().toUpperCase();
+  if (upperPurpose === "TOPUP_SALDO" || upperPurpose === "TOP_UP") return true;
+  if (invoiceId.startsWith("inv_topup_") || invoiceId.startsWith("INV/STR/")) return true;
+  const lowerTitle = itemTitle.toLowerCase();
+  return (
+    lowerTitle.includes("uang saku") ||
+    lowerTitle.includes("top up") ||
+    lowerTitle.includes("setoran saldo")
+  );
+}
+
+async function verifyFirebaseCaller(req: Request): Promise<AuthenticatedCaller> {
+  const authHeader = String(req.headers.authorization || "");
+  if (!authHeader.startsWith("Bearer ")) {
+    throw new HttpError(401, "Autentikasi diperlukan. Sertakan header Authorization Bearer token.");
+  }
+  const idToken = authHeader.slice("Bearer ".length).trim();
+  if (!idToken) {
+    throw new HttpError(401, "Token autentikasi tidak valid.");
+  }
+
+  let decoded: admin.auth.DecodedIdToken;
+  try {
+    decoded = await admin.auth().verifyIdToken(idToken);
+  } catch {
+    throw new HttpError(401, "Token autentikasi kedaluwarsa atau tidak valid.");
+  }
+
+  const userSnap = await db.collection("users").doc(decoded.uid).get();
+  const userData = userSnap.exists ? (userSnap.data() || {}) : {};
+  return {
+    uid: decoded.uid,
+    email: String(decoded.email || "").toLowerCase(),
+    emailVerified: Boolean(decoded.email_verified),
+    role: String(userData.role || "").trim().toUpperCase(),
+    isActive: Boolean(userData.isActive),
+    linkedStudentId: String(userData.linkedStudentId || "").trim(),
+  };
+}
+
+function canAccessStudentPayment(caller: AuthenticatedCaller, studentId: string): boolean {
+  if (caller.emailVerified && caller.email === BOOTSTRAP_SUPER_ADMIN_EMAIL) {
+    return true;
+  }
+  if (!caller.isActive) {
+    return false;
+  }
+  if (STAFF_ROLES.has(caller.role)) {
+    return true;
+  }
+  return Boolean(studentId) && caller.linkedStudentId === studentId;
+}
+
 async function findStudentDocumentInTx(
   tx: admin.firestore.Transaction,
   studentIdentifier: string
 ): Promise<admin.firestore.DocumentSnapshot | null> {
-  if (!studentIdentifier) {
-    return null;
-  }
+  if (!studentIdentifier) return null;
 
   const directRef = db.collection("students").doc(studentIdentifier);
   const directSnap = await tx.get(directRef);
-  if (directSnap.exists) {
-    return directSnap;
-  }
+  if (directSnap.exists) return directSnap;
 
   const byIdSnap = await tx.get(
     db.collection("students").where("id", "==", studentIdentifier).limit(1)
   );
-  if (!byIdSnap.empty) {
-    return byIdSnap.docs[0];
-  }
+  if (!byIdSnap.empty) return byIdSnap.docs[0];
 
   const byNisSnap = await tx.get(
     db.collection("students").where("nis", "==", studentIdentifier).limit(1)
   );
-  if (!byNisSnap.empty) {
-    return byNisSnap.docs[0];
-  }
+  if (!byNisSnap.empty) return byNisSnap.docs[0];
 
   return null;
 }
 
+interface CustomerDetailsInput {
+  first_name?: string;
+  firstName?: string;
+  email?: string;
+  phone?: string;
+}
+
+async function handleCreateTransaction(req: Request, res: Response): Promise<Response> {
+  try {
+    if (req.method !== "POST") {
+      return res.status(405).json({ error: "Method Not Allowed. Gunakan POST." });
+    }
+
+    const caller = await verifyFirebaseCaller(req);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const customer = (body.customerDetails || body.customer_details || {}) as CustomerDetailsInput;
+
+    const studentId = String(body.studentId || body.student_id || "").trim();
+    const rawAmount = sanitizeAmount(body.amount ?? body.grossAmount ?? body.gross_amount);
+    const channel = String(body.channel || "SNAP_ALL").trim().toUpperCase();
+    const invoiceId = String(body.invoiceId || body.invoice_id || "").trim();
+    const providedOrderId = String(body.orderId || body.order_id || "").trim();
+    const orderId =
+      providedOrderId ||
+      `NISWA-${studentId.replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || "STR"}-${crypto
+        .randomUUID()
+        .replace(/-/g, "")
+        .slice(0, 12)}`;
+
+    if (!isSafeOrderId(orderId)) {
+      return res.status(400).json({ error: "Format orderId tidak valid." });
+    }
+    if (!studentId || rawAmount <= 0) {
+      return res.status(400).json({
+        error: "Parameter studentId dan amount/grossAmount (> 0) wajib diisi.",
+      });
+    }
+    if (!canAccessStudentPayment(caller, studentId)) {
+      return res.status(403).json({
+        error: "Anda tidak memiliki izin membuat transaksi untuk santri ini.",
+      });
+    }
+
+    const isProdOverride =
+      typeof body.is_production === "boolean"
+        ? body.is_production
+        : typeof body.isProduction === "boolean"
+          ? body.isProduction
+          : undefined;
+    const { serverKey, isProduction, snapBaseUrl, apiBaseUrl } =
+      resolveMidtransConfig(isProdOverride);
+    if (!serverKey) {
+      return res.status(500).json({
+        error: "MIDTRANS_SERVER_KEY belum dikonfigurasi pada Secret Manager.",
+      });
+    }
+
+    // Tolak menimpa order yang sudah lunas / direkonsiliasi.
+    const existingGwSnap = await db.collection("payment_gateway_transactions").doc(orderId).get();
+    if (existingGwSnap.exists) {
+      const existingData = existingGwSnap.data() || {};
+      if (existingData.isReconciled || existingData.status === "SETTLEMENT") {
+        return res.status(409).json({ error: "Order ID sudah selesai diproses." });
+      }
+      if (existingData.studentId && existingData.studentId !== studentId) {
+        return res.status(409).json({ error: "Order ID sudah digunakan oleh santri lain." });
+      }
+    }
+
+    const itemTitleInput = String(body.itemTitle || body.item_title || "").trim();
+    const purposeType = String(
+      body.purposeType ||
+        body.purpose_type ||
+        (isTopUpTransaction("", invoiceId, itemTitleInput) ? "TOPUP_SALDO" : "TAGIHAN")
+    ).trim();
+    const isTopUp = isTopUpTransaction(purposeType, invoiceId, itemTitleInput);
+
+    // Validasi nominal terhadap sisa tagihan di server untuk transaksi non-topup.
+    let grossAmount = rawAmount;
+    if (!isTopUp && invoiceId) {
+      const invSnap = await db.collection("invoices").doc(invoiceId).get();
+      if (invSnap.exists) {
+        const invData = invSnap.data() || {};
+        if (invData.studentId && String(invData.studentId) !== studentId) {
+          return res.status(403).json({
+            error: "Tagihan tidak cocok dengan data santri yang diminta.",
+          });
+        }
+        const totalInv = Number(invData.amount || 0);
+        const paidInv = Number(invData.paidAmount || 0);
+        const remaining = Math.max(0, Math.round(totalInv - paidInv));
+        if (totalInv > 0 && remaining <= 0) {
+          return res.status(409).json({ error: "Tagihan sudah lunas." });
+        }
+        if (remaining > 0 && rawAmount !== remaining) {
+          grossAmount = remaining;
+        }
+      }
+    }
+
+    const invoiceNumber = String(body.invoiceNumber || body.invoice_number || orderId).trim();
+    const studentName = String(body.studentName || body.student_name || "Santri Al-Mustaqim").trim();
+    const payerName = String(
+      customer.first_name ||
+        customer.firstName ||
+        body.payerName ||
+        body.payer_name ||
+        studentName
+    ).trim();
+    const payerEmail = String(
+      customer.email || body.guardianEmail || body.guardian_email || ""
+    ).trim();
+    const payerPhone = String(
+      customer.phone || body.payerPhone || body.payer_phone || ""
+    ).trim();
+    const itemTitle = String(
+      itemTitleInput ||
+        (isTopUp
+          ? `Top Up Uang Saku ${studentName}`
+          : `Pembayaran Syahriah ${studentName}`)
+    )
+      .trim()
+      .slice(0, 50);
+
+    let snapToken = "";
+    let redirectUrl = "";
+    let qrString = "";
+    let qrUrl = "";
+    let vaNumber = "";
+    let paymentType =
+      channel === "QRIS_CORE" ? "qris" : channel === "BRI_VA" ? "bank_transfer" : "snap";
+    let transactionStatus = "pending";
+
+    if (channel === "QRIS_CORE" || channel === "BRI_VA") {
+      const corePayload: Record<string, unknown> = {
+        payment_type: channel === "QRIS_CORE" ? "qris" : "bank_transfer",
+        transaction_details: {
+          order_id: orderId,
+          gross_amount: grossAmount,
+        },
+        customer_details: {
+          first_name: payerName.slice(0, 45),
+          ...(payerEmail ? { email: payerEmail } : {}),
+          ...(payerPhone ? { phone: payerPhone } : {}),
+        },
+        item_details: [
+          {
+            id: (invoiceId || orderId).slice(0, 50),
+            price: grossAmount,
+            quantity: 1,
+            name: itemTitle,
+          },
+        ],
+        custom_field1: studentId,
+        custom_field2: invoiceId || `inv_topup_${studentId}`,
+        custom_field3: `${purposeType}|${studentName}`.slice(0, 50),
+      };
+      if (channel === "BRI_VA") {
+        corePayload.bank_transfer = { bank: "bri" };
+      } else {
+        corePayload.qris = { acquirer: "gopay" };
+      }
+
+      const coreRes = await fetch(`${apiBaseUrl}/v2/charge`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: buildBasicAuthHeader(serverKey),
+        },
+        body: JSON.stringify(corePayload),
+      });
+      const coreJson = (await coreRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (
+        !coreRes.ok ||
+        (coreJson.status_code && !["200", "201"].includes(String(coreJson.status_code)))
+      ) {
+        return res.status(coreRes.status >= 400 ? coreRes.status : 502).json({
+          error: "Midtrans Core API menolak pembuatan transaksi.",
+          status_message: String(coreJson.status_message || "Core API error"),
+        });
+      }
+
+      const actions = Array.isArray(coreJson.actions)
+        ? (coreJson.actions as Array<Record<string, unknown>>)
+        : [];
+      const qrAction = actions.find((a) => String(a.name || "").includes("generate-qr-code"));
+      const vaNumbers = Array.isArray(coreJson.va_numbers)
+        ? (coreJson.va_numbers as Array<Record<string, unknown>>)
+        : [];
+
+      qrString = String(coreJson.qr_string || "");
+      qrUrl = String(qrAction?.url || "");
+      redirectUrl = qrUrl;
+      vaNumber = String(vaNumbers[0]?.va_number || coreJson.permata_va_number || "");
+      paymentType = String(coreJson.payment_type || paymentType);
+      transactionStatus = String(coreJson.transaction_status || "pending");
+    } else {
+      const snapPayload = {
+        transaction_details: {
+          order_id: orderId,
+          gross_amount: grossAmount,
+        },
+        credit_card: { secure: true },
+        customer_details: {
+          first_name: payerName.slice(0, 45),
+          ...(payerEmail ? { email: payerEmail } : {}),
+          ...(payerPhone ? { phone: payerPhone } : {}),
+        },
+        item_details: [
+          {
+            id: (invoiceId || orderId).slice(0, 50),
+            price: grossAmount,
+            quantity: 1,
+            name: itemTitle,
+          },
+        ],
+        custom_field1: studentId,
+        custom_field2: invoiceId || `inv_topup_${studentId}`,
+        custom_field3: `${purposeType}|${studentName}`.slice(0, 50),
+      };
+
+      const midtransRes = await fetch(`${snapBaseUrl}/snap/v1/transactions`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: buildBasicAuthHeader(serverKey),
+        },
+        body: JSON.stringify(snapPayload),
+      });
+      const midtransJson = (await midtransRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!midtransRes.ok || !midtransJson.token) {
+        const errs = Array.isArray(midtransJson.error_messages)
+          ? (midtransJson.error_messages as string[])
+          : [];
+        return res.status(midtransRes.status || 502).json({
+          error: "Midtrans Snap menolak pembuatan transaksi.",
+          status_message: errs.join("; ") || String(midtransJson.status_message || "Snap error"),
+          error_messages: errs,
+        });
+      }
+
+      snapToken = String(midtransJson.token || "");
+      redirectUrl = String(midtransJson.redirect_url || "");
+    }
+
+    await db
+      .collection("payment_gateway_transactions")
+      .doc(orderId)
+      .set(
+        {
+          id: orderId,
+          orderId,
+          invoiceId: invoiceId || `inv_topup_${studentId}`,
+          invoiceNumber,
+          studentId,
+          studentName,
+          payerName,
+          grossAmount,
+          purposeType,
+          channel,
+          provider:
+            channel === "QRIS_CORE"
+              ? "Midtrans QRIS"
+              : channel === "BRI_VA"
+                ? "Midtrans BRI VA"
+                : "Midtrans Snap",
+          snapToken,
+          redirectUrl,
+          qrStringOrUrl: qrString || qrUrl,
+          vaNumber,
+          status: "PENDING",
+          paymentTypeRaw: paymentType,
+          isSandbox: !isProduction,
+          isReconciled: false,
+          createdByUid: caller.uid,
+          createdAt: formatIndonesianDate(),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+
+    return res.status(200).json({
+      orderId,
+      snapToken,
+      redirectUrl,
+      order_id: orderId,
+      snap_token: snapToken,
+      token: snapToken,
+      redirect_url: redirectUrl,
+      qr_string: qrString || undefined,
+      qr_url: qrUrl || undefined,
+      va_number: vaNumber || undefined,
+      transaction_status: transactionStatus,
+      payment_type: paymentType,
+    });
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error("createTransaction error:", err);
+    return res.status(500).json({
+      error: "Terjadi kesalahan internal saat menghubungi layanan pembayaran.",
+    });
+  }
+}
+
 async function handleMidtransWebhook(req: Request, res: Response): Promise<Response> {
   try {
-    const payload = (req.body || {}) as MidtransWebhookPayload;
+    if (req.method !== "POST") {
+      return res.status(405).json({ error: "Method Not Allowed. Gunakan POST." });
+    }
+
+    const payload = (req.body || {}) as Record<string, unknown>;
     const orderId = String(payload.order_id || "").trim();
     const statusCode = String(payload.status_code ?? "").trim();
     const grossAmountRaw = String(payload.gross_amount ?? "").trim();
@@ -187,16 +591,16 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
     const paymentType = String(payload.payment_type || "midtrans_snap").trim();
     const transactionId = String(payload.transaction_id || "").trim();
 
-    if (!orderId || !transactionStatus) {
+    if (!orderId || !isSafeOrderId(orderId) || !transactionStatus) {
       return res.status(400).json({
         error: "Payload webhook tidak valid: order_id dan transaction_status wajib diisi.",
       });
     }
 
-    const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+    const { serverKey } = resolveMidtransConfig();
     if (!serverKey) {
       return res.status(500).json({
-        error: "MIDTRANS_SERVER_KEY belum dikonfigurasi pada environment/Secret Manager.",
+        error: "MIDTRANS_SERVER_KEY belum dikonfigurasi pada Secret Manager.",
       });
     }
 
@@ -206,12 +610,12 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
     }
 
     const paidAmount = sanitizeAmount(grossAmountRaw);
-    const shouldCreditBalance = isSettledMidtransStatus(transactionStatus, fraudStatus);
+    const shouldCredit = isSettledMidtransStatus(transactionStatus, fraudStatus);
     const mappedGatewayStatus = mapGatewayStatus(transactionStatus, fraudStatus);
     const nowMs = Date.now();
     const todayFormatted = formatIndonesianDate(new Date(nowMs));
 
-    let transactionResult = {
+    let resultSummary = {
       credited: false,
       alreadyProcessed: false,
       studentId: "",
@@ -223,44 +627,51 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
     const pmRef = db.collection("pocket_money_transactions").doc(pmTxId);
 
     await db.runTransaction(async (tx) => {
-      // 1. Fase Baca (Read Phase)
+      // 1. READ PHASE
       const [gwSnap, pmSnap] = await Promise.all([tx.get(gwRef), tx.get(pmRef)]);
-      const gwData = gwSnap.exists ? gwSnap.data() || {} : {};
+      const gwData = gwSnap.exists ? (gwSnap.data() || {}) : {};
 
       const customField3 = String(payload.custom_field3 || "");
-      const [, cfStudentName] = customField3.includes("|")
+      const [cfPurpose, cfStudentName] = customField3.includes("|")
         ? customField3.split("|", 2)
         : ["", customField3];
 
+      const invoiceId = String(gwData.invoiceId || payload.custom_field2 || "").trim();
       const studentIdentifier = String(
         gwData.studentId || payload.custom_field1 || payload.student_id || ""
       ).trim();
-
+      const purposeType = String(gwData.purposeType || cfPurpose || "").trim();
+      const invoiceNumber = String(gwData.invoiceNumber || orderId).trim();
+      const isTopUp = isTopUpTransaction(purposeType, invoiceId, String(gwData.provider || ""));
       const alreadyReconciled = Boolean(gwData.isReconciled) || pmSnap.exists;
+      const shouldSettle = shouldCredit && !alreadyReconciled;
 
       const studentSnap =
-        shouldCreditBalance && !alreadyReconciled && studentIdentifier
+        shouldSettle && studentIdentifier
           ? await findStudentDocumentInTx(tx, studentIdentifier)
           : null;
+      const invRef = shouldSettle && invoiceId ? db.collection("invoices").doc(invoiceId) : null;
+      const invSnap = invRef ? await tx.get(invRef) : null;
 
-      if (shouldCreditBalance && !alreadyReconciled) {
+      if (shouldSettle) {
         if (paidAmount <= 0) {
-          throw new HttpError(
-            400,
-            `Nominal gross_amount tidak valid untuk order ${orderId}.`
-          );
+          throw new HttpError(400, "Nominal gross_amount webhook tidak valid.");
         }
-        if (!studentIdentifier || !studentSnap || !studentSnap.exists) {
-          throw new HttpError(
-            404,
-            `Dokumen santri tidak ditemukan di Firestore untuk order ${orderId} (studentId=${studentIdentifier || "-"}).`
-          );
+        if (isTopUp && (!studentSnap || !studentSnap.exists)) {
+          throw new HttpError(404, "Dokumen santri tidak ditemukan untuk transaksi top-up.");
+        }
+        if (invSnap && invSnap.exists) {
+          const invData = invSnap.data() || {};
+          const expectedStudentId = studentSnap?.id || studentIdentifier;
+          if (invData.studentId && expectedStudentId && String(invData.studentId) !== expectedStudentId) {
+            throw new HttpError(409, "Relasi santri pada tagihan tidak cocok.");
+          }
         }
       }
 
       const resolvedStudentId = studentSnap?.id || studentIdentifier;
 
-      // 2. Fase Tulis (Write Phase)
+      // 2. WRITE PHASE
       tx.set(
         gwRef,
         {
@@ -272,14 +683,14 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
           midtransTransactionId: transactionId,
           transactionStatusRaw: transactionStatus,
           fraudStatusRaw: fraudStatus,
-          isReconciled: alreadyReconciled || shouldCreditBalance,
+          isReconciled: alreadyReconciled || shouldCredit,
           updatedAt: nowMs,
         },
         { merge: true }
       );
 
-      if (!shouldCreditBalance) {
-        transactionResult = {
+      if (!shouldSettle) {
+        resultSummary = {
           credited: false,
           alreadyProcessed: alreadyReconciled,
           studentId: resolvedStudentId,
@@ -288,68 +699,107 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
         return;
       }
 
-      if (alreadyReconciled) {
-        transactionResult = {
-          credited: false,
-          alreadyProcessed: true,
-          studentId: resolvedStudentId,
-          amount: paidAmount,
-        };
-        return;
-      }
-
-      if (!studentSnap) {
-        throw new HttpError(404, `Dokumen santri tidak ditemukan untuk order ${orderId}.`);
-      }
-
-      const studentData = studentSnap.data() || {};
+      const studentData = studentSnap && studentSnap.exists ? (studentSnap.data() || {}) : {};
       const resolvedStudentName = String(
         studentData.fullName || gwData.studentName || cfStudentName || "Santri"
       ).trim();
+      const resolvedStudentNis = String(studentData.nis || "").trim();
+      const resolvedGuardianName = String(
+        gwData.payerName || studentData.guardianName || "Wali Santri"
+      ).trim();
 
-      // Perbarui pocketMoneyBalance secara atomik pada dokumen santri
-      if (typeof studentData.pocketMoneyBalance === "number") {
-        tx.update(studentSnap.ref, {
-          pocketMoneyBalance: admin.firestore.FieldValue.increment(paidAmount),
+      if (isTopUp && studentSnap && studentSnap.exists) {
+        if (typeof studentData.pocketMoneyBalance === "number") {
+          tx.update(studentSnap.ref, {
+            pocketMoneyBalance: admin.firestore.FieldValue.increment(paidAmount),
+            updatedAt: nowMs,
+          });
+        } else {
+          const legacyBalance = Number(studentData.pocketMoney ?? 0);
+          tx.set(
+            studentSnap.ref,
+            {
+              pocketMoneyBalance: Math.max(0, legacyBalance + paidAmount),
+              updatedAt: nowMs,
+            },
+            { merge: true }
+          );
+        }
+
+        tx.set(pmRef, {
+          id: pmTxId,
+          orderId,
+          studentId: resolvedStudentId,
+          studentName: resolvedStudentName,
+          type: "IN",
+          amount: paidAmount,
+          categoryPurpose: `Top Up Uang Saku Midtrans (${paymentType})`,
+          date: todayFormatted,
+          referenceNo: transactionId || orderId,
+          recordedBy: "Midtrans Webhook Otomatis",
+          notes: `Setoran otomatis Midtrans (${orderId}) status ${transactionStatus}`,
+          cycleNumber: 1,
+          isArchivedDepleted: false,
+          status: "COMPLETED",
+          debtAmount: 0,
+          repaidAmount: 0,
+          repaidAt: "",
+          paymentType,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: nowMs,
         });
-      } else {
-        const legacyBalance = Number(studentData.pocketMoney ?? 0);
+      }
+
+      let receiptTitle = isTopUp
+        ? "Top Up Uang Saku (Midtrans)"
+        : "Pembayaran Syahriah (Midtrans)";
+      if (invRef && invSnap && invSnap.exists) {
+        const invData = invSnap.data() || {};
+        receiptTitle = String(invData.title || receiptTitle);
+        const totalAmount = Number(invData.amount || paidAmount || 0);
+        const currentPaid = Number(invData.paidAmount || 0);
+        const nextPaid =
+          totalAmount > 0 ? Math.min(totalAmount, currentPaid + paidAmount) : currentPaid + paidAmount;
+        const isFullyPaid = totalAmount > 0 && nextPaid >= totalAmount;
+
         tx.set(
-          studentSnap.ref,
+          invRef,
           {
-            pocketMoneyBalance: Math.max(0, legacyBalance + paidAmount),
+            paidAmount: nextPaid,
+            status: isFullyPaid ? "LUNAS" : "SEBAGIAN",
+            paymentMethod: `Midtrans (${paymentType})`,
+            lastOrderId: orderId,
             updatedAt: nowMs,
+            settledAt: admin.firestore.FieldValue.serverTimestamp(),
           },
           { merge: true }
         );
       }
 
-      // Catat transaksi setoran ke koleksi pocket_money_transactions
-      tx.set(pmRef, {
-        id: pmTxId,
-        orderId,
-        studentId: resolvedStudentId,
-        studentName: resolvedStudentName,
-        type: "IN",
-        amount: paidAmount,
-        categoryPurpose: `Top Up Uang Saku Midtrans (${paymentType})`,
-        date: todayFormatted,
-        referenceNo: transactionId || orderId,
-        recordedBy: "Midtrans Webhook Otomatis",
-        notes: `Setoran otomatis Midtrans (${orderId}) status ${transactionStatus}`,
-        cycleNumber: 1,
-        isArchivedDepleted: false,
-        status: "COMPLETED",
-        debtAmount: 0,
-        repaidAmount: 0,
-        repaidAt: "",
-        paymentType,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: nowMs,
-      });
+      const receiptNumber = `KWT-GW-${orderId}`;
+      const receiptRef = db.collection("receipts").doc(receiptNumber);
+      tx.set(
+        receiptRef,
+        {
+          receiptNumber,
+          transactionRef: transactionId || orderId,
+          invoiceNumber,
+          studentId: resolvedStudentId,
+          studentName: resolvedStudentName,
+          studentNis: resolvedStudentNis,
+          guardianName: resolvedGuardianName,
+          paymentTitle: receiptTitle,
+          amount: paidAmount,
+          paymentMethod: `Midtrans (${paymentType})`,
+          issuedDate: todayFormatted,
+          treasurerName: "Sistem Otomatis Midtrans",
+          notes: "Pembayaran terverifikasi otomatis oleh Midtrans Webhook.",
+          updatedAt: nowMs,
+        },
+        { merge: true }
+      );
 
-      transactionResult = {
+      resultSummary = {
         credited: true,
         alreadyProcessed: false,
         studentId: resolvedStudentId,
@@ -362,7 +812,7 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
       orderId,
       transactionStatus,
       gatewayStatus: mappedGatewayStatus,
-      ...transactionResult,
+      ...resultSummary,
     });
   } catch (err) {
     if (err instanceof HttpError) {
@@ -371,33 +821,115 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
     console.error("Error memproses webhook Midtrans:", err);
     return res.status(500).json({
       error: "Gagal memproses webhook Midtrans.",
-      detail: err instanceof Error ? err.message : String(err),
     });
   }
 }
 
 const app = express();
-app.use(cors({ origin: true }));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (ALLOWED_ORIGINS.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error("Origin tidak diizinkan oleh kebijakan CORS."));
+    },
+  })
+);
 app.use(express.json({ limit: "256kb" }));
 
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({
     ok: true,
-    service: "niswa-midtrans-webhook",
+    service: "niswa-midtrans-backend",
     mode: MIDTRANS_IS_PRODUCTION ? "production" : "sandbox",
-    firestoreDatabaseId: FIRESTORE_DATABASE_ID,
     serverKeyConfigured: Boolean((process.env.MIDTRANS_SERVER_KEY || "").trim()),
     clientKeyConfigured: Boolean((process.env.MIDTRANS_CLIENT_KEY || "").trim()),
     webhookUrlConfigured: Boolean(MIDTRANS_WEBHOOK_URL),
   });
 });
 
+app.post("/createTransaction", handleCreateTransaction);
+app.post("/create-snap-transaction", handleCreateTransaction);
+app.post("/checkout", handleCreateTransaction);
+
 app.post("/", handleMidtransWebhook);
 app.post("/webhook", handleMidtransWebhook);
 app.post("/midtrans-webhook", handleMidtransWebhook);
 app.post("/midtransWebhook", handleMidtransWebhook);
 
+app.get("/status/:orderId", async (req: Request, res: Response) => {
+  try {
+    const caller = await verifyFirebaseCaller(req);
+    const orderId = String(req.params.orderId || "").trim();
+    if (!orderId || !isSafeOrderId(orderId)) {
+      return res.status(400).json({ error: "Format orderId tidak valid." });
+    }
+
+    const gwSnap = await db.collection("payment_gateway_transactions").doc(orderId).get();
+    if (gwSnap.exists) {
+      const gwData = gwSnap.data() || {};
+      const studentId = String(gwData.studentId || "");
+      if (!canAccessStudentPayment(caller, studentId)) {
+        return res.status(403).json({
+          error: "Anda tidak memiliki izin melihat status transaksi ini.",
+        });
+      }
+    } else if (!canAccessStudentPayment(caller, "")) {
+      return res.status(403).json({
+        error: "Transaksi tidak ditemukan atau akses ditolak.",
+      });
+    }
+
+    const { serverKey, apiBaseUrl } = resolveMidtransConfig();
+    if (!serverKey) {
+      return res.status(500).json({
+        error: "MIDTRANS_SERVER_KEY belum dikonfigurasi pada server.",
+      });
+    }
+
+    const midtransRes = await fetch(`${apiBaseUrl}/v2/${encodeURIComponent(orderId)}/status`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: buildBasicAuthHeader(serverKey),
+      },
+    });
+    const body = await midtransRes.json().catch(() => ({}));
+    return res.status(midtransRes.status).json(body);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error("status check error:", err);
+    return res.status(500).json({
+      error: "Gagal mengecek status transaksi pembayaran.",
+    });
+  }
+});
+
+export const createTransaction = onRequest(
+  {
+    region: "asia-southeast2",
+    secrets: ["MIDTRANS_SERVER_KEY"],
+  },
+  handleCreateTransaction
+);
+
 export const midtransWebhook = onRequest(
+  {
+    region: "asia-southeast2",
+    secrets: ["MIDTRANS_SERVER_KEY"],
+  },
+  handleMidtransWebhook
+);
+
+export const midtransProxy = onRequest(
   {
     region: "asia-southeast2",
     secrets: ["MIDTRANS_SERVER_KEY"],
@@ -410,8 +942,6 @@ export { app };
 if (require.main === module) {
   const port = Number(process.env.PORT || 8080);
   app.listen(port, () => {
-    console.log(
-      `Midtrans webhook Express server aktif di port ${port} (Firestore DB: ${FIRESTORE_DATABASE_ID})`
-    );
+    console.log(`NISWA Midtrans Backend aktif di port ${port}`);
   });
 }

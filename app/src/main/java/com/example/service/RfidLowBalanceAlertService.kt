@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -102,7 +103,9 @@ class RfidLowBalanceAlertService {
                         notifiedBalances[key.removePrefix("bal_")] = value
                     }
                 }
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RfidLowBalanceAlert", "Failed loading notified balances cache", e)
+            }
         }
 
         // 2. Cek apakah saldo saat ini berada di bawah atau sama dengan threshold
@@ -114,7 +117,9 @@ class RfidLowBalanceAlertService {
                 try {
                     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit().remove("bal_${student.id}").apply()
-                } catch (_: Throwable) {}
+                } catch (e: Exception) {
+                    Log.w("RfidLowBalanceAlert", "Failed clearing notified balance cache", e)
+                }
             }
             return false
         }
@@ -138,7 +143,9 @@ class RfidLowBalanceAlertService {
             try {
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().putLong("bal_${student.id}", currentBalance).apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RfidLowBalanceAlert", "Failed persisting notified balance", e)
+            }
         }
 
         // 4. Render pesan WhatsApp dari WaMessageTemplateStore & catat event alert ke StateFlow
@@ -156,7 +163,7 @@ class RfidLowBalanceAlertService {
             additionalNote = "NIS: ${student.nis}"
         )
 
-        val nowStr = SimpleDateFormat("dd MMM yyyy, HH:mm 'WIB'", Locale.getDefault()).format(Date())
+        val nowStr = SimpleDateFormat("dd MMM yyyy, HH:mm 'WIB'", Locale.forLanguageTag("id-ID")).format(Date())
         val alertEvent = LowBalanceAlertEvent(
             studentId = student.id,
             studentName = student.fullName,
@@ -172,7 +179,9 @@ class RfidLowBalanceAlertService {
         if (context != null) {
             try {
                 dispatchSystemPushNotification(context, alertEvent, student.guardianPhone)
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RfidLowBalanceAlert", "Failed dispatching low-balance notification", e)
+            }
         }
         return true
     }
@@ -278,7 +287,9 @@ class RfidLowBalanceAlertService {
         if (context != null) {
             try {
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("RfidLowBalanceAlert", "Failed clearing alert cache", e)
+            }
         }
     }
 }

@@ -1717,7 +1717,9 @@ class SimpViewModel(
             try {
                 val prefs = context.getSharedPreferences("simp_theme_prefs", Context.MODE_PRIVATE)
                 prefs.edit().putString("visual_mode", mode.name).apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("SimpViewModel", "Failed persisting visual mode", e)
+            }
         }
         _uiState.update {
             it.copy(
@@ -1753,7 +1755,9 @@ class SimpViewModel(
                         isClassicTheme = resolvedMode == AppVisualMode.MODE_FULL_HITAM
                     )
                 }
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("SimpViewModel", "Failed restoring visual mode", e)
+            }
         }
     }
 

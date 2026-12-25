@@ -33,6 +33,7 @@ import com.example.util.PdfReportGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,7 +125,7 @@ fun GuardianAttendanceReportScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "${String.format("%.0f", attendanceSummary.attendanceRatePercent)}%",
+                                    text = "${String.format(Locale.US, "%.0f", attendanceSummary.attendanceRatePercent)}%",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 18.sp,
                                     color = Color.White,

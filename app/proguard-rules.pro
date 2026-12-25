@@ -49,7 +49,9 @@
     <init>(...);
     public <methods>;
 }
--keep class com.example.data.repository.** { *; }
+-keepclassmembers class com.example.data.repository.* {
+    <init>(...);
+}
 
 # Preserve all Enums (names and values)
 -keepclassmembers enum com.example.data.model.** {
@@ -72,13 +74,7 @@
     @com.google.firebase.firestore.Exclude <methods>;
 }
 
--keep class com.google.firebase.** { *; }
--keep class com.google.firebase.firestore.** { *; }
--keep class com.google.firebase.auth.** { *; }
--keep class com.google.firebase.storage.** { *; }
--keep class com.google.firebase.ai.** { *; }
--keep class com.google.firebase.appcheck.** { *; }
--keep class com.google.android.recaptcha.** { *; }
+-keepnames class com.google.firebase.** { *; }
 -dontwarn com.google.firebase.**
 -dontwarn com.google.android.recaptcha.**
 
@@ -112,20 +108,12 @@
 }
 -dontwarn com.google.gson.**
 
-# Moshi JSON Serialization, Retrofit, OkHttp & Backup Utilities
--keep class com.example.util.** { *; }
--keepclassmembers class com.example.util.** {
-    <fields>;
-    <init>(...);
-    public <methods>;
-}
+# Moshi JSON Serialization, Retrofit, OkHttp & Backup Utilities (narrowed keeps)
 -keep class com.example.util.DatabaseBackup { *; }
 -keep class com.example.util.BackupManager** { *; }
--keep class com.example.service.** { *; }
--keepclassmembers class com.example.service.** {
-    <fields>;
-    <init>(...);
-    public <methods>;
+-keep class com.example.service.Midtrans* { *; }
+-keepclassmembers class com.example.service.MidtransBackendApi {
+    <methods>;
 }
 
 # Explicit R8 protection for Attendance Notifications, Takziran/Discipline, Leave Deadlines, Dapur & Multi-Device Sync

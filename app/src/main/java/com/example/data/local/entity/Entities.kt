@@ -6,7 +6,10 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 /**
  * Aturan Kurikulum & Standar Pembobotan Tahfidz MTsT Al-Mustaqim:
@@ -45,18 +48,62 @@ object TahfidzCurriculumConstants {
         return if (finalScore >= PASSING_GRADE) "LULUS" else "MENGULANG"
     }
 
+    private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
+    private const val PBKDF2_ITERATIONS = 120_000
+    private const val PBKDF2_KEY_LENGTH_BITS = 256
+    private const val PBKDF2_PREFIX = "pbkdf2_sha256$"
+
     fun generateSalt(): String {
         val random = SecureRandom()
         val saltBytes = ByteArray(16)
         random.nextBytes(saltBytes)
-        return saltBytes.joinToString("") { "%02x".format(it) }
+        return saltBytes.joinToString("") { String.format(Locale.ROOT, "%02x", it) }
     }
 
     fun hashPinWithSalt(pin: String, salt: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val salted = "$salt:$pin:AlMustaqimSecureTahfidz2026"
-        val hashBytes = digest.digest(salted.toByteArray(Charsets.UTF_8))
-        return hashBytes.joinToString("") { "%02x".format(it) }
+        val spec = PBEKeySpec(pin.toCharArray(), salt.toByteArray(Charsets.UTF_8), PBKDF2_ITERATIONS, PBKDF2_KEY_LENGTH_BITS)
+        return try {
+            val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
+            val hashBytes = factory.generateSecret(spec).encoded
+            val hex = hashBytes.joinToString("") { String.format(Locale.ROOT, "%02x", it) }
+            "$PBKDF2_PREFIX$PBKDF2_ITERATIONS$$hex"
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    fun verifyPinWithSalt(pin: String, salt: String, storedHash: String): Boolean {
+        if (pin.isEmpty() || salt.isEmpty() || storedHash.isEmpty()) return false
+        return if (storedHash.startsWith(PBKDF2_PREFIX)) {
+            val parts = storedHash.removePrefix(PBKDF2_PREFIX).split("$")
+            if (parts.size != 2) return false
+            val iterations = parts[0].toIntOrNull() ?: return false
+            if (iterations <= 0 || iterations > 500_000) return false
+            val expectedHex = parts[1].lowercase(Locale.ROOT)
+            val spec = PBEKeySpec(pin.toCharArray(), salt.toByteArray(Charsets.UTF_8), iterations, PBKDF2_KEY_LENGTH_BITS)
+            val computedHex = try {
+                SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
+                    .generateSecret(spec)
+                    .encoded
+                    .joinToString("") { String.format(Locale.ROOT, "%02x", it) }
+            } finally {
+                spec.clearPassword()
+            }
+            MessageDigest.isEqual(
+                computedHex.toByteArray(Charsets.UTF_8),
+                expectedHex.toByteArray(Charsets.UTF_8)
+            )
+        } else {
+            // Backward compatibility for legacy single-round salted SHA-256 hashes (constant-time check)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val salted = "$salt:$pin:AlMustaqimSecureTahfidz2026"
+            val computedHex = digest.digest(salted.toByteArray(Charsets.UTF_8))
+                .joinToString("") { String.format(Locale.ROOT, "%02x", it) }
+            MessageDigest.isEqual(
+                computedHex.toByteArray(Charsets.UTF_8),
+                storedHash.lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8)
+            )
+        }
     }
 }
 

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -139,7 +140,9 @@ class PaymentDueReminderNotificationService {
                         notifiedInvoices[invId] = value
                     }
                 }
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("PaymentDueReminder", "Failed initializing notification cache", e)
+            }
         }
 
         val hasNotificationPermission = if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -148,7 +151,10 @@ class PaymentDueReminderNotificationService {
                     context,
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
-            } catch (_: Throwable) { false }
+            } catch (e: Exception) {
+                Log.w("PaymentDueReminder", "Failed checking POST_NOTIFICATIONS permission", e)
+                false
+            }
         } else {
             true
         }
@@ -230,7 +236,9 @@ class PaymentDueReminderNotificationService {
                 try {
                     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     prefs.edit().putLong("inv_${invoice.id}", invoice.remainingBalance).apply()
-                } catch (_: Throwable) {}
+                } catch (e: Exception) {
+                    Log.w("PaymentDueReminder", "Failed saving notified invoice balance", e)
+                }
             }
             triggeredEvents.add(event)
 
@@ -305,8 +313,8 @@ class PaymentDueReminderNotificationService {
                             notification
                         )
                     }
-                } catch (_: Throwable) {
-                    // Ignored in unit testing or when system services are unavailable
+                } catch (e: Exception) {
+                    Log.w("PaymentDueReminder", "Unable to dispatch payment due notification", e)
                 }
             }
 
@@ -331,7 +339,9 @@ class PaymentDueReminderNotificationService {
         if (context != null) {
             try {
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
-            } catch (_: Throwable) {}
+            } catch (e: Exception) {
+                Log.w("PaymentDueReminder", "Failed clearing notification debounce cache", e)
+            }
         }
     }
 }

@@ -58,7 +58,9 @@ private object InvoiceDateParserCache {
                     result = parsed.time
                     break
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                // Expected mismatch when probing multiple Indonesian date formats
+            }
         }
 
         if (result == null) {
@@ -74,7 +76,9 @@ private object InvoiceDateParserCache {
                         result = parsed.time
                         break
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    // Expected mismatch when probing multiple English date formats
+                }
             }
         }
 

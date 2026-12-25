@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.data.local.AppDatabase
 import com.example.data.local.dao.TahfidzDao
 import com.example.data.local.entity.DiskusiPrivatEntity
@@ -257,9 +258,8 @@ class TahfidzRepository(
             return@withContext Result.failure(IllegalStateException("Akun Ustadz sedang tidak aktif."))
         }
 
-        // Hashing PIN masukan dengan salt yang tersimpan di entitas
-        val hashedInput = TahfidzCurriculumConstants.hashPinWithSalt(pinInput.trim(), ustadz.salt)
-        if (hashedInput == ustadz.pin) {
+        // Verifikasi PIN masukan dengan perbandingan waktu konstan (PBKDF2-HMAC-SHA256 / legacy salted SHA-256)
+        if (TahfidzCurriculumConstants.verifyPinWithSalt(pinInput.trim(), ustadz.salt, ustadz.pin)) {
             Result.success(ustadz)
         } else {
             Result.failure(IllegalArgumentException("PIN Ustadz salah. Silakan coba kembali."))
@@ -281,8 +281,7 @@ class TahfidzRepository(
             return@withContext Result.failure(IllegalArgumentException("Data Wali Santri tidak ditemukan."))
         }
 
-        val hashedInput = TahfidzCurriculumConstants.hashPinWithSalt(pinInput.trim(), wali.salt)
-        if (hashedInput != wali.pin) {
+        if (!TahfidzCurriculumConstants.verifyPinWithSalt(pinInput.trim(), wali.salt, wali.pin)) {
             return@withContext Result.failure(IllegalArgumentException("PIN Wali Santri salah."))
         }
 
@@ -303,8 +302,7 @@ class TahfidzRepository(
         val santri = tahfidzDao.getSantriByNis(cleanNis)
             ?: return@withContext Result.failure(IllegalArgumentException("Santri dengan NIS '$cleanNis' tidak ditemukan."))
 
-        val hashedInput = TahfidzCurriculumConstants.hashPinWithSalt(pinInput.trim(), santri.salt)
-        if (hashedInput == santri.pin) {
+        if (TahfidzCurriculumConstants.verifyPinWithSalt(pinInput.trim(), santri.salt, santri.pin)) {
             Result.success(santri)
         } else {
             Result.failure(IllegalArgumentException("PIN Santri salah. Silakan periksa kembali."))
@@ -366,6 +364,10 @@ class TahfidzRepository(
     // =========================================================================
 
     suspend fun seedInitialTahfidzData() = withContext(Dispatchers.IO) {
+        if (!BuildConfig.DEBUG) {
+            Log.i(TAG, "Skipping sample Tahfidz seeding in release build.")
+            return@withContext
+        }
         val existingUstadz = tahfidzDao.getUstadzByUsername("widodo")
         if (existingUstadz == null) {
             val ustadzSalt = TahfidzCurriculumConstants.generateSalt()

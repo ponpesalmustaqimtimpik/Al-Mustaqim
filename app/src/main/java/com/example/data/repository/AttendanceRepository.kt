@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -855,7 +854,7 @@ class AttendanceRepository(
                                         className = resolvedClass,
                                         sessionId = spec.sessionId,
                                         sessionName = madinSes?.sessionName ?: spec.title,
-                                        timeRange = madinSes?.timeRange ?: String.format("%02d:%02d WIB", spec.startHour, spec.startMinute),
+                                        timeRange = madinSes?.timeRange ?: String.format(Locale.ROOT, "%02d:%02d WIB", spec.startHour, spec.startMinute),
                                         kitabTitle = madinSes?.kitabTitle ?: spec.subtitle,
                                         teacherName = madinSes?.teacherName ?: "Dewan Asatidz Madin",
                                         status = resolvedStatus,
@@ -1192,7 +1191,7 @@ class AttendanceRepository(
                         className = resolvedClass,
                         sessionId = spec.sessionId,
                         sessionName = madinSes?.sessionName ?: spec.title,
-                        timeRange = madinSes?.timeRange ?: String.format("%02d:%02d WIB", spec.startHour, spec.startMinute),
+                        timeRange = madinSes?.timeRange ?: String.format(Locale.ROOT, "%02d:%02d WIB", spec.startHour, spec.startMinute),
                         kitabTitle = madinSes?.kitabTitle ?: spec.subtitle,
                         teacherName = madinSes?.teacherName ?: "Dewan Asatidz Madin",
                         status = resolved,
@@ -2240,7 +2239,9 @@ class AttendanceRepository(
                     } ?: persistMissingAttendanceToRoom(latestAttendance)
                     core.refreshAutoSyncMetrics("Sinkronisasi real-time presensi terakhir dari Cloud (${_attendanceRecords.value.size} data)")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AttendanceRepository", "Attendance snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener for Permanent Attendance Statuses (scoped by studentId for Guardian/Student)
@@ -2274,7 +2275,9 @@ class AttendanceRepository(
                     _permanentMadinStatuses.value = latestMadin
                 }
                 savePermanentAttendanceToLocal()
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AttendanceRepository", "Permanent attendance snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time Madin Attendance Listener (scoped by studentId for Guardian/Student)
@@ -2325,7 +2328,9 @@ class AttendanceRepository(
                     refreshAutoFillActivityStatuses()
                     core.refreshAutoSyncMetrics("Sinkronisasi real-time presensi Madin terakhir (${_madinAttendanceRecords.value.size} data)")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AttendanceRepository", "Madin attendance snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time Formal School Attendance Listener (scoped by studentId for Guardian/Student)
@@ -2366,7 +2371,9 @@ class AttendanceRepository(
                     idSelector = { it.id }
                 )
                 core.refreshAutoSyncMetrics("Sinkronisasi real-time presensi sekolah formal (${_schoolAttendanceRecords.value.size} data)")
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AttendanceRepository", "School attendance snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
 
         // Real-time listener untuk pengaturan batas durasi waktu mengabsen kegiatan
@@ -2390,7 +2397,9 @@ class AttendanceRepository(
                         saveAttendanceWindowSettingsToLocal(synced)
                         refreshAutoFillActivityStatuses()
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w("AttendanceRepository", "Attendance window settings parse error", e)
+                }
             }
         activeListeners.add(windowSettingsReg)
 
@@ -2433,7 +2442,9 @@ class AttendanceRepository(
                     context = core.appContext,
                     isAuthoritativeFullSnapshot = isAuthoritative && !isPersonalScope
                 )
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("AttendanceRepository", "Attendance notification snapshot parse error", e)
+            }
         }?.let { activeListeners.add(it) }
     }
 
