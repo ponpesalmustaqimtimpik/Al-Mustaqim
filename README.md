@@ -30,6 +30,31 @@ Aplikasi Android native (Kotlin, Jetpack Compose Material 3, Gradle Kotlin DSL) 
    ```
    CI menjalankan langkah yang sama pada job `rules`, serta smoke build `:app:assembleRelease` dengan keystore ephemeral khusus CI.
 
+### Persiapan Import ke Google AI Studio / Mesin Baru
+
+Proyek ini adalah **aplikasi Android native**, sedangkan Google AI Studio hanya
+menjalankan aplikasi web — meng-import repo ini ke AI Studio hanya membuka kode
+untuk dilihat/diedit dengan bantuan AI, **bukan** build/preview APK. Jalankan
+aplikasi di **Android Studio** atau **Firebase Studio**.
+
+Agar clone/import baru langsung bisa dikompilasi:
+
+1. Jalankan skrip penyiapan (tidak pernah menimpa file yang sudah ada):
+   ```bash
+   ./scripts/prepare-local.sh        # Linux/macOS
+   powershell -ExecutionPolicy Bypass -File scripts/prepare-local.ps1  # Windows
+   ```
+   Atau salin manual: `app/google-services.example.json` → `app/google-services.json`
+   dan `.env.example` → `.env`.
+2. `app/google-services.json` hasil salinan adalah **dummy khusus kompilasi**
+   (template yang sama dipakai CI). Untuk terhubung ke backend Firebase sungguhan,
+   ganti dengan file dari Firebase Console (package `com.aistudio.simpalmustaqim.kmpzqt`).
+   File asli **tidak pernah di-commit** (sudah tercantum di `.gitignore`).
+3. Tanpa `.env`, build memakai `.env.example` sebagai fallback (plugin
+   *secrets-gradle*); isi `.env` asli untuk pembayaran Midtrans sungguhan.
+4. Deploy backend tetap lewat Firebase CLI: `firebase deploy --only functions`
+   dan `firebase deploy --only firestore:rules`.
+
 ## Catatan Keamanan Penting
 
 - **Akun Staf Bawaan:** Kata sandi default staf di `SimpRepository.kt` hanya aktif pada build `BuildConfig.DEBUG` (pengembangan & unit test). Pada build rilis, kata sandi staf dimulai kosong (*fail-closed*) hingga ditetapkan oleh Admin/backend.
