@@ -171,7 +171,26 @@ class SimpRepository {
     // Kredensial tidak lagi di-hardcode (kredensial login dikelola dinamis & aman oleh SUPER_ADMIN)
     val userCredentials: Map<String, Pair<String, UserProfile>> = emptyMap()
 
-    internal val _currentUser = MutableStateFlow<UserProfile>(sampleUsers[0])
+    /**
+     * Profil tamu untuk kondisi "belum ada sesi login". Sengaja tanpa hak
+     * istimewa apa pun (peran personal-scope, nonaktif, tanpa tautan santri)
+     * agar panggilan repository sebelum login — instalasi baru maupun setelah
+     * logout — tidak pernah berjalan sebagai Super Admin.
+     */
+    val guestUserProfile = UserProfile(
+        id = "",
+        email = "",
+        name = "Belum Login",
+        phone = "",
+        role = UserRole.STUDENT,
+        linkedStudentId = null,
+        titleOrSubject = "Belum masuk",
+        username = "",
+        password = "",
+        isActive = false
+    )
+
+    internal val _currentUser = MutableStateFlow<UserProfile>(guestUserProfile)
     val currentUser: StateFlow<UserProfile> = _currentUser.asStateFlow()
 
     private val _institution = MutableStateFlow(InstitutionSettings())
@@ -709,6 +728,11 @@ class SimpRepository {
             "SESSION_LOCAL_LOGOUT",
             "Keluar dari sesi peran lokal ${prev.role.title}; Akun Cloud & database tunggal tetap terhubung."
         )
+        // Tutup sesi Firebase Auth (termasuk sesi custom-token dari login
+        // kredensial) dan kembalikan sesi lokal ke profil tamu tanpa hak
+        // istimewa, agar tidak ada operasi yang berjalan sebagai pengguna lama.
+        runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().signOut() }
+        _currentUser.value = guestUserProfile
     }
 
     internal fun isUnifiedInstitutionalCloudSession(): Boolean {
@@ -733,6 +757,17 @@ class SimpRepository {
         refreshAutoSyncMetrics(
             "Satu database aktif untuk peran ${_currentUser.value.role.title} (${UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL})"
         )
+    }
+
+    /**
+     * Dipanggil setelah jembatan custom-token berhasil membuat sesi Firebase
+     * Auth dari login kredensial: tulis dokumen sesi ke Firestore (memicu
+     * sinkronisasi custom claims oleh trigger `syncStorageClaims`) lalu
+     * aktifkan listener cloud seperti pada sesi Google Sign-In.
+     */
+    suspend fun onCloudAuthSessionEstablished(databaseId: String, user: UserProfile) {
+        runCatching { syncUserSessionToFirestore(databaseId, user) }
+        onActiveRoleChangedForUnifiedCloud()
     }
 
     fun switchUser(user: UserProfile) {

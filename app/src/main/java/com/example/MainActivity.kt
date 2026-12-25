@@ -238,7 +238,11 @@ private fun SignInScreenHost(
             // Fail-closed: tidak mengizinkan bypass login demo langsung ke sesi Admin tanpa kredensial.
         },
         onCredentialsLogin = { username, password ->
-            val success = viewModel.loginWithCredentials(username, password)
+            val success = viewModel.loginWithCredentials(
+                username,
+                password,
+                context.getString(R.string.firestore_database_id)
+            )
             if (success) {
                 onAuthenticated()
             }
