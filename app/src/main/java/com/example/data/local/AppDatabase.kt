@@ -47,7 +47,7 @@ import com.example.data.local.entity.WaliEntity
         DiskusiPrivatEntity::class
     ],
     version = 7,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
