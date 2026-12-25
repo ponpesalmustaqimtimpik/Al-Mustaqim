@@ -4,6 +4,7 @@ import com.example.data.model.Gender
 import com.example.data.model.Student
 import com.example.data.model.UserRole
 import com.example.data.repository.SimpRepository
+import com.example.util.PasswordHasher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -13,15 +14,15 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Unit test untuk memverifikasi hashing SHA-256 kredensial santri, wali santri, dan staf pengurus
+ * Unit test untuk memverifikasi hashing PBKDF2 kredensial santri, wali santri, dan staf pengurus
  * serta memastikan tidak terjadi bug double-hashing saat proses [SimpRepository.loginWithCredentials].
  */
 class AuthCredentialTest {
 
     private lateinit var repository: SimpRepository
 
-    private fun isSha256Hex(value: String): Boolean =
-        value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    private fun isPbkdf2Hash(value: String): Boolean =
+        PasswordHasher.isPbkdf2Hash(value)
 
     @Before
     fun setUp() {
@@ -29,7 +30,7 @@ class AuthCredentialTest {
     }
 
     @Test
-    fun addStudent_generatesSha256HashAndAllowsImmediateStudentAndGuardianLogin() {
+    fun addStudent_generatesPbkdf2HashAndAllowsImmediateStudentAndGuardianLogin() {
         val newStudent = Student(
             id = "san_auth_test_01",
             nis = "2026.07.777",
@@ -66,17 +67,17 @@ class AuthCredentialTest {
         val storedStudent = repository.students.value.find { it.id == newStudent.id }
         assertNotNull(storedStudent)
         assertTrue(
-            "Password Santri tersimpan wajib berupa hash SHA-256 64-karakter hex",
-            isSha256Hex(storedStudent!!.studentPassword)
+            "Password Santri tersimpan wajib berupa hash PBKDF2",
+            isPbkdf2Hash(storedStudent!!.studentPassword)
         )
         assertTrue(
-            "Password Wali Santri tersimpan wajib berupa hash SHA-256 64-karakter hex",
-            isSha256Hex(storedStudent.guardianPassword)
+            "Password Wali Santri tersimpan wajib berupa hash PBKDF2",
+            isPbkdf2Hash(storedStudent.guardianPassword)
         )
         assertNotEquals(stPlain, storedStudent.studentPassword)
         assertNotEquals(grdPlain, storedStudent.guardianPassword)
-        assertEquals(SimpRepository.hashPassword(stPlain), storedStudent.studentPassword)
-        assertEquals(SimpRepository.hashPassword(grdPlain), storedStudent.guardianPassword)
+        assertTrue(PasswordHasher.verifyPassword(stPlain, storedStudent.studentPassword))
+        assertTrue(PasswordHasher.verifyPassword(grdPlain, storedStudent.guardianPassword))
 
         // Verifikasi login langsung dengan password plaintext sementara harus berhasil tanpa double-hashing
         val loggedStudent = repository.loginWithCredentials(studentEntry.username, stPlain)
@@ -125,8 +126,10 @@ class AuthCredentialTest {
         repository.addStudent(student)
 
         val stored = repository.students.value.find { it.id == student.id }!!
-        assertEquals(SimpRepository.hashPassword(explicitStudentPass), stored.studentPassword)
-        assertEquals(SimpRepository.hashPassword(explicitGuardianPass), stored.guardianPassword)
+        assertTrue(isPbkdf2Hash(stored.studentPassword))
+        assertTrue(isPbkdf2Hash(stored.guardianPassword))
+        assertTrue(PasswordHasher.verifyPassword(explicitStudentPass, stored.studentPassword))
+        assertTrue(PasswordHasher.verifyPassword(explicitGuardianPass, stored.guardianPassword))
 
         val stLogin = repository.loginWithCredentials("aisyah.888", explicitStudentPass)
         assertNotNull(stLogin)
@@ -138,8 +141,8 @@ class AuthCredentialTest {
     }
 
     @Test
-    fun updateManagedUserRoleAndCredentials_storesSha256HashAndAllowsImmediateLogin() {
-        // Akun default Super Admin ter-hash SHA-256 harus bisa login langsung
+    fun updateManagedUserRoleAndCredentials_storesPbkdf2HashAndAllowsImmediateLogin() {
+        // Akun default Super Admin ter-hash PBKDF2 harus bisa login langsung
         val superAdminLogin = repository.loginWithCredentials("widodo", "135790")
         assertNotNull("Login Super Admin default harus berhasil", superAdminLogin)
         assertEquals(UserRole.SUPER_ADMIN, superAdminLogin?.role)
@@ -162,11 +165,11 @@ class AuthCredentialTest {
         val updatedUser = repository.managedUsers.value.find { it.id == "usr_treasurer" }
         assertNotNull(updatedUser)
         assertTrue(
-            "Password staf di managedUsers wajib berupa hash SHA-256 64-karakter hex",
-            isSha256Hex(updatedUser!!.password)
+            "Password staf di managedUsers wajib berupa hash PBKDF2",
+            isPbkdf2Hash(updatedUser!!.password)
         )
         assertNotEquals(newPass, updatedUser.password)
-        assertEquals(SimpRepository.hashPassword(newPass), updatedUser.password)
+        assertTrue(PasswordHasher.verifyPassword(newPass, updatedUser.password))
 
         // Login dengan kredensial baru wajib langsung berhasil tanpa double-hashing
         val treasurerLogin = repository.loginWithCredentials(newUsername, newPass)

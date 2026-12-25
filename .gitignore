@@ -22,3 +22,6 @@ functions/lib/
 .aistudio/
 public/assets/aistudio/
 
+
+# Firebase config: local file / CI-generated dummy, never commit
+app/google-services.json

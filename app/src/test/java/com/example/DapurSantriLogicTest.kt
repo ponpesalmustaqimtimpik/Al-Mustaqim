@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class DapurSantriLogicTest {
 
     @Test

@@ -1953,7 +1953,7 @@ class SimpViewModel(
                 current.copy(
                     selectedStudentDetail = nextDetail,
                     oneTimeCredentialReveal = reveal.takeIf { it.entries.isNotEmpty() },
-                    snackbarMessage = "Kredensial Santri (${studentUsername.trim().lowercase()}) & Wali (${guardianUsername.trim().lowercase()}) tersimpan dengan hash SHA-256."
+                    snackbarMessage = "Kredensial Santri (${studentUsername.trim().lowercase()}) & Wali (${guardianUsername.trim().lowercase()}) tersimpan dengan hash PBKDF2."
                 )
             }
         } else {
@@ -1978,7 +1978,7 @@ class SimpViewModel(
                 current.copy(
                     selectedStudentDetail = nextDetail,
                     oneTimeCredentialReveal = reveal.takeIf { it.entries.isNotEmpty() },
-                    snackbarMessage = "Sandi sementara baru digenerate untuk ${updated.fullName} (SHA-256)."
+                    snackbarMessage = "Sandi sementara baru digenerate untuk ${updated.fullName} (PBKDF2)."
                 )
             }
         }
@@ -1999,7 +1999,7 @@ class SimpViewModel(
                 current.copy(
                     selectedStudentDetail = nextDetail,
                     oneTimeCredentialReveal = reveal.takeIf { it.entries.isNotEmpty() },
-                    snackbarMessage = "Sandi Santri & Wali ${updated.fullName} direset ke sandi sementara baru (SHA-256)."
+                    snackbarMessage = "Sandi Santri & Wali ${updated.fullName} direset ke sandi sementara baru (PBKDF2)."
                 )
             }
         }
@@ -2012,18 +2012,22 @@ class SimpViewModel(
             }
             return
         }
-        val reveal = repository.batchGenerateOrResetAllStudentCredentials(useRandomPin)
-        val count = students.value.size
-        val label = if (useRandomPin) "di-generate ulang dengan PIN acak" else "di-reset ke sandi sementara baru"
-        _uiState.update {
-            it.copy(
-                oneTimeCredentialReveal = reveal?.takeIf { r -> r.entries.isNotEmpty() },
-                snackbarMessage = if (reveal != null) {
-                    "Berhasil! $count pasang akun Santri & Wali Santri telah $label oleh Super Admin."
-                } else {
-                    "Belum ada data santri yang dapat diproses."
-                }
-            )
+        // PBKDF2 derivation runs per student/guardian pair; keep this mass
+        // operation off the main thread so the credential dialog stays responsive.
+        viewModelScope.launch(Dispatchers.Default) {
+            val reveal = repository.batchGenerateOrResetAllStudentCredentials(useRandomPin)
+            val count = students.value.size
+            val label = if (useRandomPin) "di-generate ulang dengan PIN acak" else "di-reset ke sandi sementara baru"
+            _uiState.update {
+                it.copy(
+                    oneTimeCredentialReveal = reveal?.takeIf { r -> r.entries.isNotEmpty() },
+                    snackbarMessage = if (reveal != null) {
+                        "Berhasil! $count pasang akun Santri & Wali Santri telah $label oleh Super Admin."
+                    } else {
+                        "Belum ada data santri yang dapat diproses."
+                    }
+                )
+            }
         }
     }
 

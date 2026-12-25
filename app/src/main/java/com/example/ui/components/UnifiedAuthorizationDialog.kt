@@ -32,9 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.data.repository.SimpRepository
 import com.example.ui.theme.*
 import com.example.util.BiometricStatus
+import com.example.util.PasswordHasher
+import java.security.MessageDigest
 import com.example.util.findFragmentActivity
 import com.example.util.rememberBiometricAuthManager
 import com.example.util.rememberHapticFeedback
@@ -219,13 +220,16 @@ private fun PinOrBiometricAuthContent(
             return true
         }
         if (expectedPin.isBlank()) return false
-        val enteredHash = SimpRepository.hashPassword(secret)
-        val expectedHash = if (expectedPin.length == 64 && expectedPin.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
-            expectedPin.lowercase()
-        } else {
-            SimpRepository.hashPassword(expectedPin)
+        val expected = expectedPin.trim()
+        if (PasswordHasher.isStoredPasswordHash(expected)) {
+            return PasswordHasher.verifyPassword(secret, expected)
         }
-        return secret == expectedPin || enteredHash.equals(expectedHash, ignoreCase = true)
+        // Legacy RFID card PINs are still stored as short plaintext PINs in the
+        // `pinHash` field. Compare in constant time until those records are migrated.
+        return MessageDigest.isEqual(
+            secret.toByteArray(Charsets.UTF_8),
+            expected.toByteArray(Charsets.UTF_8)
+        )
     }
 
     fun recordFailure(label: String) {

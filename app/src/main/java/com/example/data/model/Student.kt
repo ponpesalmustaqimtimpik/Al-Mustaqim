@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import com.example.util.PasswordHasher
+
 enum class Gender(val label: String) {
     PUTRA("Putra"),
     PUTRI("Putri")
@@ -29,7 +31,7 @@ data class Student(
     val photoUri: String = "", // URI foto profil santri hasil tangkapan kamera
     val classId: String = "cls_01",
     val groupName: String = "",
-    // Kredensial Akun Login Santri & Wali Santri (disimpan hanya sebagai hash SHA-256)
+    // Kredensial Akun Login Santri & Wali Santri (disimpan hanya sebagai hash PBKDF2; SHA-256 legacy tetap dapat diverifikasi)
     val studentUsername: String = "",
     val studentPassword: String = "",
     val guardianUsername: String = "",
@@ -48,8 +50,8 @@ data class Student(
             .replace(Regex("[^a-z0-9]"), "")
             .ifBlank { id.takeLast(4).lowercase() }
 
-    private fun isSha256Hex(value: String): Boolean =
-        value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    private fun isStoredPasswordHash(value: String): Boolean =
+        PasswordHasher.isStoredPasswordHash(value)
 
     val effectiveStudentUsername: String
         get() = studentUsername.ifBlank { "santri.$defaultCredentialSlug" }
@@ -58,7 +60,7 @@ data class Student(
         get() = studentPassword.trim()
 
     val isStudentPasswordConfigured: Boolean
-        get() = studentPassword.trim().isNotBlank() && isSha256Hex(studentPassword.trim())
+        get() = studentPassword.trim().isNotBlank() && isStoredPasswordHash(studentPassword.trim())
 
     val effectiveGuardianUsername: String
         get() = guardianUsername.ifBlank { "wali.$defaultCredentialSlug" }
@@ -67,6 +69,6 @@ data class Student(
         get() = guardianPassword.trim()
 
     val isGuardianPasswordConfigured: Boolean
-        get() = guardianPassword.trim().isNotBlank() && isSha256Hex(guardianPassword.trim())
+        get() = guardianPassword.trim().isNotBlank() && isStoredPasswordHash(guardianPassword.trim())
 }
 

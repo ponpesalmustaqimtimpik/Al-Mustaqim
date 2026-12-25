@@ -106,7 +106,9 @@ test("guardian cannot delete payment proofs", async () => {
     })
   );
   await assertFails(deleteObject(ref(guardian, proofPath)));
-  await assertSucceeds(deleteObject(ref(admin, proofPath)));
+  // storage.rules intentionally makes payment_proofs append-only
+  // (`allow update, delete: if false`), so even admins cannot delete proofs.
+  await assertFails(deleteObject(ref(admin, proofPath)));
 });
 
 test("storage rules file exists and denies fallback paths", async () => {

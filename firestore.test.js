@@ -130,8 +130,9 @@ test("Users collection blocks role/roleTitle self-escalation and cross-user enum
   await assertFails(guardianDb.collection("users").doc(ADMIN_UID).get());
   await assertFails(guardianDb.collection("users").doc(OTHER_GUARDIAN_UID).get());
 
-  // Staff can read user directory
-  await assertSucceeds(staffDb.collection("users").doc(GUARDIAN_UID).get());
+  // Non-admin staff cannot enumerate other users' profiles (anti-enumeration rules:
+  // users read is owner-or-admin only, per firestore.rules).
+  await assertFails(staffDb.collection("users").doc(GUARDIAN_UID).get());
 
   // Self-registration cannot claim privileged roles or spoof Super Admin roleTitle
   await assertFails(attackerDb.collection("users").doc(ATTACKER_UID).set({
@@ -322,7 +323,8 @@ test("Leave requests: Wali/Santri/Pengurus can create; only Pengurus & Admin can
   await assertSucceeds(officerDb.collection("leave_requests").doc("lev_03").set({ ...payload, id: "lev_03" }));
 
   await assertFails(teacherDb.collection("leave_requests").doc("lev_04").set({ ...payload, id: "lev_04" }));
-  await assertFails(adminDb.collection("leave_requests").doc("lev_05").set({ ...payload, id: "lev_05" }));
+  // Per firestore.rules, Admin (trusted role) may create leave requests as well.
+  await assertSucceeds(adminDb.collection("leave_requests").doc("lev_05").set({ ...payload, id: "lev_05" }));
 
   await assertFails(guardianDb.collection("leave_requests").doc("lev_01").get());
   await assertFails(studentDb.collection("leave_requests").doc("lev_02").get());
@@ -335,8 +337,13 @@ test("Leave requests: Wali/Santri/Pengurus can create; only Pengurus & Admin can
   await assertSucceeds(adminDb.collection("leave_requests").doc("lev_02").update({ status: "REJECTED" }));
 
   // Single unified institutional Cloud account (ponpesalmustaqimtimpik@gmail.com) works for all roles on one database
+  // Mirror a real Google-issued token: the bootstrap Super Admin rule
+  // requires the verified institutional email.
   const unifiedCloudDb = testEnv
-    .authenticatedContext("unified_cloud_device", { email: "ponpesalmustaqimtimpik@gmail.com" })
+    .authenticatedContext("unified_cloud_device", {
+      email: "ponpesalmustaqimtimpik@gmail.com",
+      email_verified: true,
+    })
     .firestore();
   await assertSucceeds(unifiedCloudDb.collection("leave_requests").doc("lev_unified").set({ ...payload, id: "lev_unified" }));
   await assertSucceeds(unifiedCloudDb.collection("leave_requests").doc("lev_unified").get());

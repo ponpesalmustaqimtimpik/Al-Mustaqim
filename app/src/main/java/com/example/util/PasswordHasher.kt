@@ -7,14 +7,16 @@ import javax.crypto.spec.PBEKeySpec
 
 /**
  * Utilitas hashing & verifikasi kata sandi yang aman (fail-closed) dan pembuatan sandi acak.
- * - [hashPbkdf2]: PBKDF2WithHmacSHA256 dengan salt acak 16-byte per sandi.
- * - [hashSha256Hex]: Kompatibilitas hash 64-hex yang tidak pernah mengembalikan plaintext saat error.
- * - [verifyPassword]: Perbandingan waktu-konstan (`MessageDigest.isEqual`) untuk PBKDF2 maupun SHA-256 legacy.
+ * - [hashPbkdf2]: PBKDF2WithHmacSHA256 dengan salt acak 16-byte per sandi (format default baru).
+ * - [hashSha256Hex]: Kompatibilitas hash 64-hex legacy; tidak lagi dipakai untuk kredensial baru.
+ * - [verifyPassword]: Perbandingan waktu-konstan (`MessageDigest.isEqual`) untuk PBKDF2 dan
+ *   SHA-256 legacy. Nilai tersimpan non-hash diperlakukan gagal (fail-closed), bukan plaintext.
  */
 object PasswordHasher {
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val PBKDF2_PREFIX = "pbkdf2_sha256"
     private const val DEFAULT_ITERATIONS = 120_000
+    private const val MAX_ITERATIONS = 1_000_000
     private const val SALT_BYTES = 16
     private const val KEY_BITS = 256
     private const val PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%"
@@ -24,8 +26,20 @@ object PasswordHasher {
     fun isSha256Hex(value: String): Boolean =
         value.length == 64 && value.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
 
-    fun isPbkdf2Hash(value: String): Boolean =
-        value.startsWith("$PBKDF2_PREFIX$")
+    fun isPbkdf2Hash(value: String): Boolean {
+        val parts = value.trim().split("$")
+        if (parts.size != 4 || parts[0] != PBKDF2_PREFIX) return false
+        val iterations = parts[1].toIntOrNull() ?: return false
+        if (iterations !in 1..MAX_ITERATIONS) return false
+        val salt = parts[2].hexToBytesOrNull() ?: return false
+        val expected = parts[3].hexToBytesOrNull() ?: return false
+        return salt.size >= 8 && expected.size >= 16
+    }
+
+    fun isStoredPasswordHash(value: String): Boolean {
+        val stored = value.trim()
+        return stored.isNotEmpty() && (isSha256Hex(stored) || isPbkdf2Hash(stored))
+    }
 
     fun hashSha256Hex(plainText: String): String {
         if (plainText.isBlank()) return ""
@@ -73,14 +87,7 @@ object PasswordHasher {
                 val expectedBytes = stored.lowercase().toByteArray(Charsets.UTF_8)
                 MessageDigest.isEqual(actualBytes, expectedBytes)
             }
-            else -> {
-                val candidateHash = runCatching { hashSha256Hex(candidate) }.getOrNull() ?: return false
-                val storedHash = runCatching { hashSha256Hex(stored) }.getOrNull() ?: return false
-                MessageDigest.isEqual(
-                    candidateHash.toByteArray(Charsets.UTF_8),
-                    storedHash.toByteArray(Charsets.UTF_8)
-                )
-            }
+            else -> false // Fail-closed: plaintext/non-hash stored values never authenticate.
         }
     }
 

@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class HardeningRegressionTest {
 
     @Test
@@ -30,10 +30,18 @@ class HardeningRegressionTest {
         assertTrue(PasswordHasher.verifyPassword(raw, pbkdf2A))
         assertFalse(PasswordHasher.verifyPassword("SandiSalah", pbkdf2A))
 
-        val legacySha256 = SimpRepository.hashPassword(raw)
+        val legacySha256 = PasswordHasher.hashSha256Hex(raw)
         assertTrue(PasswordHasher.isSha256Hex(legacySha256))
         assertTrue(PasswordHasher.verifyPassword(raw, legacySha256))
         assertFalse(PasswordHasher.verifyPassword("SandiSalah", legacySha256))
+
+        val currentHash = SimpRepository.hashPassword(raw)
+        assertTrue(PasswordHasher.isPbkdf2Hash(currentHash))
+        assertTrue(PasswordHasher.verifyPassword(raw, currentHash))
+        assertFalse(
+            "Nilai tersimpan non-hash tidak boleh pernah terverifikasi sebagai kata sandi",
+            PasswordHasher.verifyPassword(raw, raw)
+        )
 
         val generated1 = PasswordHasher.generateSecurePassword(12)
         val generated2 = PasswordHasher.generateSecurePassword(12)

@@ -20,7 +20,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class ProductionSecurityReadinessTest {
 
     @Test

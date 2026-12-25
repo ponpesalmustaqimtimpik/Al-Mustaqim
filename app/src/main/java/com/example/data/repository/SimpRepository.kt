@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.NumberFormat
@@ -543,6 +544,25 @@ class SimpRepository {
     internal fun isSha256HexString(value: String): Boolean =
         value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
+    internal fun isStoredPasswordHashString(value: String): Boolean =
+        PasswordHasher.isStoredPasswordHash(value)
+
+    /**
+     * Normalizes a credential value for storage.
+     * Existing PBKDF2 hashes are kept as-is, legacy SHA-256 hashes are kept
+     * lowercase for backward-compatible verification, and plaintext values are
+     * hashed with PBKDF2 for all newly written credentials.
+     */
+    internal fun normalizeStoredPasswordHash(value: String): String {
+        val cleanValue = value.trim()
+        return when {
+            cleanValue.isEmpty() -> ""
+            PasswordHasher.isPbkdf2Hash(cleanValue) -> cleanValue
+            isSha256HexString(cleanValue) -> cleanValue.lowercase()
+            else -> hashPassword(cleanValue)
+        }
+    }
+
     // =========================================================================
     // AUTHENTICATION, RBAC & STUDENT CORE CRUD
     // =========================================================================
@@ -786,14 +806,14 @@ class SimpRepository {
         val rawStPass = student.studentPassword.trim()
         val rawGrdPass = student.guardianPassword.trim()
 
-        val tempStPass = if (rawStPass.isNotBlank() && !isSha256HexString(rawStPass)) {
+        val tempStPass = if (rawStPass.isNotBlank() && !isStoredPasswordHashString(rawStPass)) {
             rawStPass
         } else if (rawStPass.isBlank()) {
             "$slug${(1000..9999).random()}"
         } else {
             null
         }
-        val tempGrdPass = if (rawGrdPass.isNotBlank() && !isSha256HexString(rawGrdPass)) {
+        val tempGrdPass = if (rawGrdPass.isNotBlank() && !isStoredPasswordHashString(rawGrdPass)) {
             rawGrdPass
         } else if (rawGrdPass.isBlank()) {
             "wali${(1000..9999).random()}"
@@ -801,8 +821,8 @@ class SimpRepository {
             null
         }
 
-        val hashedStPass = hashPassword(tempStPass ?: rawStPass)
-        val hashedGrdPass = hashPassword(tempGrdPass ?: rawGrdPass)
+        val hashedStPass = if (tempStPass != null) hashPassword(tempStPass) else normalizeStoredPasswordHash(rawStPass)
+        val hashedGrdPass = if (tempGrdPass != null) hashPassword(tempGrdPass) else normalizeStoredPasswordHash(rawGrdPass)
 
         val provisionedStudent = student.copy(
             classId = resolvedClassId,
@@ -890,7 +910,7 @@ class SimpRepository {
         }
         return OneTimeCredentialReveal(
             title = "Kredensial Sementara Akun Baru",
-            subtitle = "Santri '${provisionedStudent.fullName}' berhasil didaftarkan. Sandi disimpan terenkripsi SHA-256.",
+            subtitle = "Santri '${provisionedStudent.fullName}' berhasil didaftarkan. Sandi disimpan terenkripsi PBKDF2.",
             entries = entries
         )
     }
@@ -924,8 +944,8 @@ class SimpRepository {
         if (cleanStUser.isBlank() || cleanGrdUser.isBlank()) return null
 
         val existingStudent = _students.value.find { it.id == studentId } ?: return null
-        val resolvedStHash = if (cleanStPass.isNotBlank()) hashPassword(cleanStPass) else existingStudent.effectiveStudentPassword
-        val resolvedGrdHash = if (cleanGrdPass.isNotBlank()) hashPassword(cleanGrdPass) else existingStudent.effectiveGuardianPassword
+        val resolvedStHash = if (cleanStPass.isNotBlank()) normalizeStoredPasswordHash(cleanStPass) else existingStudent.effectiveStudentPassword
+        val resolvedGrdHash = if (cleanGrdPass.isNotBlank()) normalizeStoredPasswordHash(cleanGrdPass) else existingStudent.effectiveGuardianPassword
         if (resolvedStHash.isBlank() || resolvedGrdHash.isBlank()) return null
 
         val nowFormatted = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID")).format(Date())
@@ -981,16 +1001,16 @@ class SimpRepository {
         triggerAutoSyncSnapshot("Auto-sync: ${updated.fullName}")
 
         val revealEntries = buildList {
-            if (cleanStPass.isNotBlank() && !isSha256HexString(cleanStPass)) {
+            if (cleanStPass.isNotBlank() && !isStoredPasswordHashString(cleanStPass)) {
                 add(OneTimeCredentialEntry("Santri", updated.fullName, cleanStUser, cleanStPass))
             }
-            if (cleanGrdPass.isNotBlank() && !isSha256HexString(cleanGrdPass)) {
+            if (cleanGrdPass.isNotBlank() && !isStoredPasswordHashString(cleanGrdPass)) {
                 add(OneTimeCredentialEntry("Wali Santri", updated.guardianName, cleanGrdUser, cleanGrdPass))
             }
         }
         return OneTimeCredentialReveal(
             title = "Kredensial Berhasil Ditetapkan",
-            subtitle = "Perubahan kredensial untuk '${updated.fullName}' tersimpan dalam bentuk hash SHA-256.",
+            subtitle = "Perubahan kredensial untuk '${updated.fullName}' tersimpan dalam bentuk hash PBKDF2.",
             entries = revealEntries
         )
     }
@@ -1118,7 +1138,7 @@ class SimpRepository {
         triggerAutoSyncSnapshot("Auto-sync $actionLabel ($count pasang akun Santri & Wali)")
         return OneTimeCredentialReveal(
             title = "Kredensial Sementara Massal ($count Santri)",
-            subtitle = "Salin atau catat daftar sandi sementara berikut sebelum menutup dialog. Hanya hash SHA-256 yang disimpan.",
+            subtitle = "Salin atau catat daftar sandi sementara berikut sebelum menutup dialog. Hanya hash PBKDF2 yang disimpan.",
             entries = revealEntries
         )
     }
@@ -1137,7 +1157,7 @@ class SimpRepository {
         if (cleanUser.isBlank()) return null
 
         val existingUser = _managedUsers.value.find { it.id == userId } ?: return null
-        val resolvedHash = if (cleanPass.isNotBlank()) hashPassword(cleanPass) else existingUser.password.trim()
+        val resolvedHash = if (cleanPass.isNotBlank()) normalizeStoredPasswordHash(cleanPass) else existingUser.password.trim()
         if (resolvedHash.isBlank()) return null
 
         val nowFormatted = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID")).format(Date())
@@ -1162,14 +1182,14 @@ class SimpRepository {
         )
         syncManagedUserToCloud(updated)
 
-        val entries = if (cleanPass.isNotBlank() && !isSha256HexString(cleanPass)) {
+        val entries = if (cleanPass.isNotBlank() && !isStoredPasswordHashString(cleanPass)) {
             listOf(OneTimeCredentialEntry(newRole.title, updated.name, cleanUser, cleanPass))
         } else {
             emptyList()
         }
         return OneTimeCredentialReveal(
             title = "Pembaruan Kredensial Staf",
-            subtitle = "Akun '${updated.name}' (${newRole.title}) berhasil diperbarui. Sandi disimpan terenkripsi SHA-256.",
+            subtitle = "Akun '${updated.name}' (${newRole.title}) berhasil diperbarui. Sandi disimpan terenkripsi PBKDF2.",
             entries = entries
         )
     }
@@ -1188,7 +1208,7 @@ class SimpRepository {
         val cleanUser = username.trim().lowercase().replace(" ", "")
         val cleanPass = password.trim()
         if (cleanName.isBlank() || cleanUser.isBlank() || cleanPass.isBlank()) return null
-        val hashedPassword = hashPassword(cleanPass)
+        val hashedPassword = normalizeStoredPasswordHash(cleanPass)
 
         val nowFormatted = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID")).format(Date())
         val newUser = UserProfile(
@@ -1226,7 +1246,7 @@ class SimpRepository {
         if (!hasAuth) return
         val db = getNamedFirestore() ?: return
         val rawPassword = user.effectivePassword.trim()
-        val passwordHashToSync = if (isSha256HexString(rawPassword)) rawPassword.lowercase() else hashPassword(rawPassword)
+        val passwordHashToSync = normalizeStoredPasswordHash(rawPassword)
         runCatching {
             db.collection("users").document(user.id).set(
                 mapOf(
@@ -1734,7 +1754,12 @@ class SimpRepository {
                         "email" to user.email,
                         "role" to user.role.name,
                         "roleTitle" to user.role.title,
-                        "phone" to user.phone
+                        "titleOrSubject" to (user.titleOrSubject ?: ""),
+                        "username" to user.effectiveUsername,
+                        "linkedStudentId" to (user.linkedStudentId ?: ""),
+                        "isActive" to user.isActive,
+                        "phone" to user.phone,
+                        "updatedAt" to user.updatedAt
                     )
                     com.google.android.gms.tasks.Tasks.await(
                         db.collection("users").document(authUser.uid).set(userMap, SetOptions.merge())
@@ -1744,6 +1769,11 @@ class SimpRepository {
                             db.collection("users").document(user.id).set(userMap, SetOptions.merge())
                         )
                     }
+                    // Best-effort: ask Firebase Auth to mint a fresh ID token. The
+                    // syncStorageClaims function may still be converging, so a
+                    // later token refresh will pick up role/linkedStudentId claims
+                    // if this one races the trigger.
+                    runCatching { authUser.getIdToken(true).await() }
                 }
                 Unit
             }
@@ -1830,13 +1860,9 @@ class SimpRepository {
             "currentJuz" to student.currentJuz,
             "totalHafalanTarget" to student.totalHafalanTarget,
             "studentUsername" to student.effectiveStudentUsername,
-            "studentPassword" to student.effectiveStudentPassword.let { raw ->
-                if (isSha256HexString(raw)) raw.lowercase() else hashPassword(raw)
-            },
+            "studentPassword" to normalizeStoredPasswordHash(student.effectiveStudentPassword),
             "guardianUsername" to student.effectiveGuardianUsername,
-            "guardianPassword" to student.effectiveGuardianPassword.let { raw ->
-                if (isSha256HexString(raw)) raw.lowercase() else hashPassword(raw)
-            },
+            "guardianPassword" to normalizeStoredPasswordHash(student.effectiveGuardianPassword),
             "credentialsCreatedBy" to student.credentialsCreatedBy,
             "credentialsUpdatedAt" to student.credentialsUpdatedAt,
             "pocketMoneyBalance" to student.pocketMoney,
@@ -2343,15 +2369,13 @@ class SimpRepository {
                                 else (existing?.effectiveStudentUsername ?: remote.effectiveStudentUsername)
                                 val resolvedStPass = when {
                                     remote.studentPassword.isBlank() -> existing?.effectiveStudentPassword ?: ""
-                                    isSha256HexString(remote.studentPassword.trim()) -> remote.studentPassword.trim().lowercase()
-                                    else -> hashPassword(remote.studentPassword)
+                                    else -> normalizeStoredPasswordHash(remote.studentPassword)
                                 }
                                 val resolvedGrdUser = if (remote.guardianUsername.isNotBlank()) remote.guardianUsername
                                 else (existing?.effectiveGuardianUsername ?: remote.effectiveGuardianUsername)
                                 val resolvedGrdPass = when {
                                     remote.guardianPassword.isBlank() -> existing?.effectiveGuardianPassword ?: ""
-                                    isSha256HexString(remote.guardianPassword.trim()) -> remote.guardianPassword.trim().lowercase()
-                                    else -> hashPassword(remote.guardianPassword)
+                                    else -> normalizeStoredPasswordHash(remote.guardianPassword)
                                 }
                                 val hasSyncedTxs = pocketMoneyRepository._pocketMoneyTransactions.value.any { it.studentId == remote.id }
                                 val resolvedPocketMoney = if (hasSyncedTxs) pocketMoneyRepository.getStudentBalance(remote.id) else remote.pocketMoney
@@ -2487,11 +2511,7 @@ class SimpRepository {
                         titleOrSubject = doc.getString("titleOrSubject"),
                         username = doc.getString("username") ?: "",
                         password = doc.getString("password")?.trim()?.let { raw ->
-                            when {
-                                raw.isEmpty() -> ""
-                                isSha256HexString(raw) -> raw.lowercase()
-                                else -> hashPassword(raw)
-                            }
+                            if (raw.isEmpty()) "" else normalizeStoredPasswordHash(raw)
                         } ?: "",
                         isActive = doc.getBoolean("isActive") ?: true,
                         updatedBy = doc.getString("updatedBy") ?: "Super Admin",
@@ -4235,7 +4255,7 @@ class SimpRepository {
             }
         }
 
-        fun hashPassword(plainText: String): String = PasswordHasher.hashSha256Hex(plainText)
+        fun hashPassword(plainText: String): String = PasswordHasher.hashPbkdf2(plainText)
 
         fun formatRupiah(amount: Long): String {
             val formatter = cachedRupiahFormatter.get() ?: NumberFormat.getNumberInstance(idLocale)

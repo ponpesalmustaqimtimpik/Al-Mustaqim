@@ -43,7 +43,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class SecurityAlarmNotificationAndPhotoTest {
 
     @Test

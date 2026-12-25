@@ -52,7 +52,7 @@ import org.robolectric.annotation.Config
  * sinkronisasi pengaturan/template, dan indikator status sinkronisasi live.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class MultiDeviceSyncConsistencyTest {
 
     private lateinit var context: Context

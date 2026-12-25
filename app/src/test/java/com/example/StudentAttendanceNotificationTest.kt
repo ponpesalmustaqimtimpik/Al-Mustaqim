@@ -39,7 +39,7 @@ import org.robolectric.annotation.Config
  * - Sinkronisasi snapshot remote Cloud & status isRead
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class StudentAttendanceNotificationTest {
 
     private lateinit var context: Context
