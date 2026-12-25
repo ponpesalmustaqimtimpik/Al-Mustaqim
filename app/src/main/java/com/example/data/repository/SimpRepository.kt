@@ -8,6 +8,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.entity.MonthlyFeeTariffEntity
 import com.example.data.local.entity.SantriEntity
 import com.example.data.model.*
+import com.example.util.CrashReporter
 import com.example.util.PasswordHasher
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -733,6 +734,7 @@ class SimpRepository {
         // istimewa, agar tidak ada operasi yang berjalan sebagai pengguna lama.
         runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().signOut() }
         _currentUser.value = guestUserProfile
+        CrashReporter.setUserRole(null)
     }
 
     internal fun isUnifiedInstitutionalCloudSession(): Boolean {
@@ -747,6 +749,8 @@ class SimpRepository {
     }
 
     private fun onActiveRoleChangedForUnifiedCloud() {
+        // Kunci konteks Crashlytics hanya memakai nama peran (non-PII) untuk pengelompokan crash.
+        CrashReporter.setUserRole(_currentUser.value.role.name)
         val hasCloudAuth = runCatching {
             com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null
         }.getOrDefault(false)
