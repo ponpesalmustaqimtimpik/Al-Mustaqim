@@ -105,6 +105,16 @@ object TahfidzCurriculumConstants {
             )
         }
     }
+
+    fun isPbkdf2PinHash(storedPinHash: String): Boolean = storedPinHash.startsWith(PBKDF2_PREFIX)
+
+    /**
+     * Bila [storedPinHash] masih format legacy (SHA-256 salted satu putaran), kembalikan hash
+     * PBKDF2 dari [plainPin] dengan salt yang sama agar penyimpanan dapat langsung di-upgrade
+     * setelah verifikasi berhasil; null bila sudah PBKDF2 (tidak perlu upgrade).
+     */
+    fun upgradedPinHashIfLegacy(plainPin: String, salt: String, storedPinHash: String): String? =
+        if (isPbkdf2PinHash(storedPinHash)) null else hashPinWithSalt(plainPin, salt)
 }
 
 /**
