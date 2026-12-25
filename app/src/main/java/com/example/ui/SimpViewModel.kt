@@ -9,6 +9,7 @@ import com.example.data.model.*
 import com.example.data.repository.SimpRepository
 import com.example.service.AiDashboardAnalysisType
 import com.example.service.GeminiAiUiState
+import com.example.service.CredentialAuthBridge
 import com.example.service.GeminiPesantrenService
 import com.example.service.HistoricalAttendanceAndFinanceSummary
 import com.example.service.HistoricalInsightAggregator
@@ -1764,7 +1765,7 @@ class SimpViewModel(
     // =========================================================================
     // AUTHENTICATION, STUDENT CRUD & CREDENTIAL MANAGEMENT
     // =========================================================================
-    fun loginWithCredentials(username: String, password: String): Boolean {
+    fun loginWithCredentials(username: String, password: String, firestoreDatabaseId: String = ""): Boolean {
         val user = repository.loginWithCredentials(username, password)
         return if (user != null) {
             _uiState.update {
@@ -1776,6 +1777,17 @@ class SimpViewModel(
                     currentTab = if (user.role == UserRole.TREASURER) MainNavigationTab.FINANCE else MainNavigationTab.DASHBOARD,
                     snackbarMessage = "Pripon Kabare, ${user.name} (${user.role.title})!"
                 )
+            }
+            // Best-effort: tukarkan kredensial menjadi sesi Firebase Auth
+            // (custom token) agar custom claims Storage & listener cloud aktif.
+            // Kegagalan backend tidak pernah memblokir sesi lokal.
+            if (firestoreDatabaseId.isNotBlank()) {
+                viewModelScope.launch {
+                    val bridgeResult = CredentialAuthBridge.exchangeAndSignIn(username, password)
+                    if (bridgeResult.isSuccess) {
+                        repository.onCloudAuthSessionEstablished(firestoreDatabaseId, user)
+                    }
+                }
             }
             true
         } else {

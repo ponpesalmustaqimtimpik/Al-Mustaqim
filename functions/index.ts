@@ -1,7 +1,7 @@
 /**
  * NISWA (SIMP Al-Mustaqim) — Firebase Cloud Functions Gen 2 (Canonical Backend)
  *
- * Menyediakan 4 ekspor utama:
+ * Menyediakan 5 ekspor utama:
  * 1) `createTransaction`: Endpoint terautentikasi untuk membuat transaksi Midtrans Snap / Core API (QRIS & BRI VA)
  *    menggunakan MIDTRANS_SERVER_KEY dari Secret Manager tanpa mengekspos kunci ke APK.
  * 2) `midtransWebhook`: Callback resmi Midtrans untuk verifikasi signature SHA-512 dan pembaruan atomik Firestore:
@@ -12,6 +12,9 @@
  * 3) `midtransProxy`: Express router gabungan (`/createTransaction`, `/checkout`, `/status/:orderId`, `/midtrans-webhook`).
  * 4) `syncStorageClaims`: Trigger Firestore yang menyelaraskan custom claims Auth (`role`, `linkedStudentId`)
  *    dari dokumen `users` agar dapat dibaca `storage.rules` pada named database.
+ * 5) `exchangeCredentialForCustomToken`: Menukar kredensial login lokal (username/password)
+ *    menjadi custom token Firebase Auth setelah verifikasi ulang di server, agar sesi
+ *    kredensial memiliki sesi Auth + custom claims yang sama dengan Google Sign-In.
  *
  * Variabel Lingkungan Wajib (lihat `functions/.env.example` & Firebase Secret Manager):
  * - MIDTRANS_SERVER_KEY    : (Secret) Server Key Midtrans (SB-Mid-server-* Sandbox / Mid-server-* Production)
@@ -30,6 +33,7 @@ import { onRequest } from "firebase-functions/v2/https";
 import {
   buildBasicAuthHeader,
   buildStorageClaims,
+  effectiveStaffUsername,
   formatIndonesianDate,
   hasExpectedAmountMismatch,
   isSafeOrderId,
@@ -37,6 +41,7 @@ import {
   isTopUpTransaction,
   mapGatewayStatus,
   sanitizeAmount,
+  verifyStoredPassword,
   verifyMidtransSignature,
 } from "./midtransLogic";
 
@@ -990,6 +995,256 @@ export const midtransProxy = onRequest(
     secrets: ["MIDTRANS_SERVER_KEY"],
   },
   app
+);
+
+
+// ============================================================================
+// Credential -> custom token exchange (#4)
+//
+// Login kredensial lokal (username/password) tetap diverifikasi di perangkat
+// agar login offline tetap berfungsi, tetapi sesi tersebut tidak otomatis
+// memiliki sesi Firebase Auth. Endpoint ini memverifikasi ulang kredensial
+// di server (mirror urutan lookup client: students -> users) lalu menerbitkan
+// custom token dengan claims yang sama seperti trigger syncStorageClaims.
+// Kegagalan autentikasi selalu generik agar tidak membocorkan keberadaan akun,
+// dan percobaan gagal dibatasi per username untuk menahan brute-force.
+// ============================================================================
+
+const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+
+function loginAttemptKey(usernameLower: string): string {
+  return crypto.createHash("sha256").update(usernameLower, "utf8").digest("hex");
+}
+
+async function isLoginLockedOut(usernameLower: string): Promise<boolean> {
+  const snap = await db
+    .collection("login_attempts")
+    .doc(loginAttemptKey(usernameLower))
+    .get();
+  if (!snap.exists) return false;
+  return Number(snap.get("lockedUntilMs") || 0) > Date.now();
+}
+
+async function recordLoginFailure(usernameLower: string): Promise<void> {
+  const now = Date.now();
+  const ref = db.collection("login_attempts").doc(loginAttemptKey(usernameLower));
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() : undefined;
+    const windowStart = Number(data?.windowStartMs || 0);
+    const inWindow = windowStart > 0 && now - windowStart < LOGIN_ATTEMPT_WINDOW_MS;
+    const failures = inWindow ? Number(data?.failures || 0) + 1 : 1;
+    tx.set(
+      ref,
+      {
+        failures,
+        windowStartMs: inWindow ? windowStart : now,
+        lockedUntilMs: failures >= LOGIN_MAX_FAILURES ? now + LOGIN_LOCK_MS : 0,
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+  });
+}
+
+async function clearLoginAttempts(usernameLower: string): Promise<void> {
+  await db
+    .collection("login_attempts")
+    .doc(loginAttemptKey(usernameLower))
+    .delete()
+    .catch(() => undefined);
+}
+
+type CredentialAccount = {
+  uid: string;
+  role: string;
+  linkedStudentId: string | null;
+  staffDocData?: Record<string, unknown>;
+};
+
+async function findDocByField(
+  collection: string,
+  field: string,
+  candidates: string[],
+): Promise<admin.firestore.QueryDocumentSnapshot | null> {
+  for (const candidate of candidates) {
+    const snap = await db
+      .collection(collection)
+      .where(field, "==", candidate)
+      .limit(1)
+      .get();
+    if (!snap.empty) return snap.docs[0];
+  }
+  return null;
+}
+
+const STAFF_ROLES_EXCLUDED_FROM_CREDENTIAL_LOGIN = new Set(["STUDENT", "GUARDIAN"]);
+
+function isUsableStaffDoc(data: Record<string, unknown>): boolean {
+  return (
+    data.isActive === true &&
+    !STAFF_ROLES_EXCLUDED_FROM_CREDENTIAL_LOGIN.has(
+      String(data.role || "").trim().toUpperCase(),
+    )
+  );
+}
+
+/**
+ * Mirror of the client's loginWithCredentials lookup order. Only explicit
+ * username fields are queryable server-side; accounts that still rely on the
+ * client-side derived fallback usernames (blank fields) keep working locally
+ * but cannot mint a token until their username is provisioned explicitly.
+ */
+async function resolveCredentialAccount(
+  usernameRaw: string,
+  passwordRaw: string,
+): Promise<CredentialAccount | null> {
+  const usernameLower = usernameRaw.trim().toLowerCase();
+  const password = passwordRaw.trim();
+  const candidates = [...new Set([usernameRaw.trim(), usernameLower])].filter(Boolean);
+
+  const studentDoc = await findDocByField("students", "studentUsername", candidates);
+  if (studentDoc) {
+    const data = studentDoc.data() as Record<string, unknown>;
+    if (verifyStoredPassword(password, String(data.studentPassword || ""))) {
+      return {
+        uid: `usr_student_${studentDoc.id}`,
+        role: "STUDENT",
+        linkedStudentId: studentDoc.id,
+      };
+    }
+    return null;
+  }
+
+  const guardianDoc = await findDocByField("students", "guardianUsername", candidates);
+  if (guardianDoc) {
+    const data = guardianDoc.data() as Record<string, unknown>;
+    if (verifyStoredPassword(password, String(data.guardianPassword || ""))) {
+      const guardianId = String(data.guardianId || "").trim();
+      return {
+        uid: guardianId || `usr_guardian_${guardianDoc.id}`,
+        role: "GUARDIAN",
+        linkedStudentId: guardianDoc.id,
+      };
+    }
+    return null;
+  }
+
+  const staffDoc = await findDocByField("users", "username", candidates);
+  if (staffDoc) {
+    const data = staffDoc.data() as Record<string, unknown>;
+    if (
+      isUsableStaffDoc(data) &&
+      verifyStoredPassword(password, String(data.password || ""))
+    ) {
+      return {
+        uid: staffDoc.id,
+        role: String(data.role || "").trim().toUpperCase(),
+        linkedStudentId: String(data.linkedStudentId || "").trim() || null,
+        staffDocData: data,
+      };
+    }
+    // Fall through: a blank-username doc may still match via effective fallback below.
+  }
+
+  // Blank-username staff docs: match the role-based effective username fallback.
+  const fallbackRoles = [
+    "SUPER_ADMIN",
+    "ADMIN",
+    "TEACHER",
+    "TREASURER",
+    "DIRECTOR",
+    "STUDENT_OFFICER",
+  ];
+  for (const role of fallbackRoles) {
+    if (effectiveStaffUsername(role, "", "") !== usernameLower) continue;
+    const snap = await db.collection("users").where("role", "==", role).limit(20).get();
+    for (const doc of snap.docs) {
+      const data = doc.data() as Record<string, unknown>;
+      if (String(data.username || "").trim()) continue;
+      if (!isUsableStaffDoc(data)) continue;
+      if (verifyStoredPassword(password, String(data.password || ""))) {
+        return {
+          uid: doc.id,
+          role,
+          linkedStudentId: String(data.linkedStudentId || "").trim() || null,
+          staffDocData: data,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function handleExchangeCredentialForCustomToken(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method tidak diizinkan." });
+    return;
+  }
+  let body: Record<string, unknown> = {};
+  if (typeof req.body === "string") {
+    try {
+      body = JSON.parse(req.body) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+  } else if (req.body && typeof req.body === "object") {
+    body = req.body as Record<string, unknown>;
+  }
+  const usernameRaw = String(body.username || "");
+  const passwordRaw = String(body.password || "");
+  const usernameLower = usernameRaw.trim().toLowerCase();
+  if (
+    !usernameLower ||
+    !passwordRaw.trim() ||
+    usernameRaw.length > 64 ||
+    passwordRaw.length > 256
+  ) {
+    res.status(400).json({ error: "Kredensial tidak valid." });
+    return;
+  }
+  try {
+    if (await isLoginLockedOut(usernameLower)) {
+      res.status(429).json({ error: "Terlalu banyak percobaan. Coba lagi nanti." });
+      return;
+    }
+    const account = await resolveCredentialAccount(usernameRaw, passwordRaw);
+    if (!account) {
+      await recordLoginFailure(usernameLower);
+      res.status(401).json({ error: "Kredensial tidak valid." });
+      return;
+    }
+    await clearLoginAttempts(usernameLower);
+    const claims = account.staffDocData
+      ? buildStorageClaims(account.staffDocData)
+      : buildStorageClaims({
+          role: account.role,
+          linkedStudentId: account.linkedStudentId || "",
+          isActive: true,
+        });
+    const token = await admin.auth().createCustomToken(account.uid, claims);
+    res.status(200).json({
+      token,
+      uid: account.uid,
+      role: account.role,
+      linkedStudentId: account.linkedStudentId,
+    });
+  } catch (error) {
+    console.error("exchangeCredentialForCustomToken gagal:", error);
+    res.status(500).json({ error: "Layanan autentikasi tidak tersedia." });
+  }
+}
+
+export const exchangeCredentialForCustomToken = onRequest(
+  { region: "asia-southeast2" },
+  async (req, res) => {
+    await handleExchangeCredentialForCustomToken(req, res);
+  },
 );
 
 export { app };

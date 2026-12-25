@@ -9,11 +9,14 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   buildStorageClaims,
+  effectiveStaffUsername,
   hasExpectedAmountMismatch,
+  isPbkdf2HashString,
   isSafeOrderId,
   isSettledMidtransStatus,
   mapGatewayStatus,
   sanitizeAmount,
+  verifyStoredPassword,
   verifyMidtransSignature,
 } = require("../lib/midtransLogic");
 
@@ -90,4 +93,35 @@ test("buildStorageClaims only exposes claims for active linked users", () => {
   assert.deepEqual(buildStorageClaims({ role: "ADMIN" }), {});
   assert.deepEqual(buildStorageClaims(undefined), {});
   assert.deepEqual(buildStorageClaims(null), {});
+});
+
+test("verifyStoredPassword accepts PBKDF2 hashes and rejects wrong passwords", () => {
+  const saltHex = "00112233445566778899aabbccddeeff";
+  const digest = crypto
+    .pbkdf2Sync("Rahasia123", Buffer.from(saltHex, "hex"), 1000, 32, "sha256")
+    .toString("hex");
+  const stored = `pbkdf2_sha256$1000$${saltHex}$${digest}`;
+  assert.equal(isPbkdf2HashString(stored), true);
+  assert.equal(verifyStoredPassword("Rahasia123", stored), true);
+  assert.equal(verifyStoredPassword("Salah123", stored), false);
+});
+
+test("verifyStoredPassword accepts legacy SHA-256 and fails closed on plaintext", () => {
+  const legacy = crypto.createHash("sha256").update("admin123", "utf8").digest("hex");
+  assert.equal(verifyStoredPassword("admin123", legacy), true);
+  assert.equal(verifyStoredPassword("admin123", legacy.toUpperCase()), true);
+  assert.equal(verifyStoredPassword("salah", legacy), false);
+  // Stored plaintext must never authenticate (fail-closed), even when identical.
+  assert.equal(verifyStoredPassword("admin123", "admin123"), false);
+  assert.equal(verifyStoredPassword("x", "pbkdf2_sha256$abc$zz$yy"), false);
+  assert.equal(verifyStoredPassword("", legacy), false);
+  assert.equal(isPbkdf2HashString("pbkdf2_sha256$0$0011223344556677$00112233445566778899aabbccddeeff"), false);
+});
+
+test("effectiveStaffUsername mirrors role fallbacks", () => {
+  assert.equal(effectiveStaffUsername("SUPER_ADMIN", "", "X"), "widodo");
+  assert.equal(effectiveStaffUsername("ADMIN", "nova", "X"), "nova");
+  assert.equal(effectiveStaffUsername("GUARDIAN", "", "Budi Santoso"), "wali.budi");
+  assert.equal(effectiveStaffUsername("STUDENT", "", "Aisyah Putri"), "santri.aisyah");
+  assert.equal(effectiveStaffUsername("UNKNOWN_ROLE", "", ""), "");
 });

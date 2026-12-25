@@ -141,3 +141,90 @@ export function buildStorageClaims(
 
   return claims;
 }
+
+const PBKDF2_PREFIX = "pbkdf2_sha256";
+const PBKDF2_MAX_ITERATIONS = 1_000_000;
+
+export function isPbkdf2HashString(value: string): boolean {
+  const parts = value.trim().split("$");
+  if (parts.length !== 4 || parts[0] !== PBKDF2_PREFIX) return false;
+  const iterations = Number.parseInt(parts[1], 10);
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > PBKDF2_MAX_ITERATIONS) {
+    return false;
+  }
+  return (
+    /^[0-9a-fA-F]+$/.test(parts[2]) &&
+    parts[2].length % 2 === 0 &&
+    parts[2].length / 2 >= 8 &&
+    /^[0-9a-fA-F]+$/.test(parts[3]) &&
+    parts[3].length % 2 === 0 &&
+    parts[3].length / 2 >= 16
+  );
+}
+
+export function isLegacySha256HexString(value: string): boolean {
+  return /^[0-9a-fA-F]{64}$/.test(value.trim());
+}
+
+/**
+ * Mirrors the Android PasswordHasher.verifyPassword contract (PBKDF2-HMAC-SHA256
+ * and legacy unsalted SHA-256 hex, constant-time compares, fail-closed for
+ * stored plaintext) so the credential-exchange endpoint verifies passwords
+ * exactly like the client does.
+ */
+export function verifyStoredPassword(candidate: string, stored: string): boolean {
+  const cleanCandidate = candidate.trim();
+  const cleanStored = stored.trim();
+  if (!cleanCandidate || !cleanStored) return false;
+  if (isPbkdf2HashString(cleanStored)) {
+    const parts = cleanStored.split("$");
+    const iterations = Number.parseInt(parts[1], 10);
+    const salt = Buffer.from(parts[2], "hex");
+    const expected = Buffer.from(parts[3], "hex");
+    if (expected.length === 0) return false;
+    const actual = crypto.pbkdf2Sync(
+      cleanCandidate,
+      salt,
+      iterations,
+      expected.length,
+      "sha256",
+    );
+    return crypto.timingSafeEqual(actual, expected);
+  }
+  if (isLegacySha256HexString(cleanStored)) {
+    const actualHex = crypto
+      .createHash("sha256")
+      .update(cleanCandidate, "utf8")
+      .digest("hex");
+    const actualBuf = Buffer.from(actualHex, "utf8");
+    const expectedBuf = Buffer.from(cleanStored.toLowerCase(), "utf8");
+    return (
+      actualBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(actualBuf, expectedBuf)
+    );
+  }
+  return false; // Fail-closed: stored plaintext never verifies.
+}
+
+const STAFF_USERNAME_FALLBACKS: Record<string, string> = {
+  SUPER_ADMIN: "widodo",
+  ADMIN: "admin",
+  TEACHER: "musyrif.tahfidz",
+  TREASURER: "bendahara",
+  DIRECTOR: "pengasuh",
+  STUDENT_OFFICER: "pengurus.putri",
+};
+
+/**
+ * Mirrors UserProfile.effectiveUsername fallbacks for blank usernames.
+ */
+export function effectiveStaffUsername(role: string, username: string, name: string): string {
+  const explicit = username.trim();
+  if (explicit) return explicit;
+  const fallback = STAFF_USERNAME_FALLBACKS[role];
+  if (fallback) return fallback;
+  const first = name.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (role === "GUARDIAN") return first ? `wali.${first}` : "";
+  if (role === "STUDENT") return first ? `santri.${first}` : "";
+  return "";
+}

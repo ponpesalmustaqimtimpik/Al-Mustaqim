@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 
@@ -180,5 +181,31 @@ class AuthCredentialTest {
         // Kredensial lama / sandi salah harus ditolak
         assertNull(repository.loginWithCredentials("bendahara", "admin123"))
         assertNull(repository.loginWithCredentials(newUsername, "PasswordSalah"))
+    }
+
+    @Test
+    fun freshRepository_currentUserIsGuestWithoutPrivileges() {
+        val fresh = SimpRepository()
+        val guest = fresh.currentUser.value
+        assertTrue(guest.id.isBlank())
+        assertFalse(guest.isActive)
+        assertEquals(UserRole.STUDENT, guest.role)
+        assertFalse(guest.role.canManageUserCredentials)
+        assertFalse(guest.role.canManageSystem)
+        assertFalse(guest.role.canManageFinance)
+        assertFalse(guest.role.canManageStudents)
+        assertFalse(guest.role.canAccessBackup)
+    }
+
+    @Test
+    fun logout_resetsCurrentUserToGuestWithoutPrivileges() {
+        val fresh = SimpRepository()
+        val loggedIn = fresh.loginWithCredentials("widodo", "135790")
+        assertNotNull(loggedIn)
+        fresh.onUserSessionSignedOut()
+        val afterLogout = fresh.currentUser.value
+        assertTrue(afterLogout.id.isBlank())
+        assertFalse(afterLogout.isActive)
+        assertFalse(afterLogout.role.canManageUserCredentials)
     }
 }
