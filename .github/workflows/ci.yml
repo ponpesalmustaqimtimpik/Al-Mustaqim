@@ -28,6 +28,44 @@ jobs:
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --console=plain
 
+  android-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The release signing config reads the keystore path/passwords from the
+      # environment. Generate a throwaway keystore inside the CI workspace so
+      # R8/minify/shrink-resources run without committing or exposing the
+      # production upload key. This artifact is a smoke build only.
+      - name: Generate ephemeral CI signing key
+        run: >-
+          keytool -genkeypair -v
+          -keystore "${RUNNER_TEMP}/ci-upload.jks"
+          -alias upload
+          -keyalg RSA
+          -keysize 2048
+          -validity 1
+          -storepass ci-smoke-password
+          -keypass ci-smoke-password
+          -dname "CN=CI Smoke Test"
+
+      - name: Assemble release (R8 smoke build)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/ci-upload.jks
+          STORE_PASSWORD: ci-smoke-password
+          KEY_PASSWORD: ci-smoke-password
+        run: ./gradlew :app:assembleRelease --console=plain
+
   functions:
     runs-on: ubuntu-latest
     defaults:
@@ -47,5 +85,30 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck & build
-        run: npm run typecheck && npm run build
+      - name: Typecheck, build & run unit tests
+        run: npm test
+
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Firestore & Storage rules tests
+        run: npm run test:rules

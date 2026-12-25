@@ -435,7 +435,7 @@ private fun StudentGuardianCredentialEditorItem(
                         )
                         Text(
                             text = if (student.isStudentPasswordConfigured) {
-                                "Sandi: •••••••• (SHA-256)"
+                                "Sandi: •••••••• (terenkripsi)"
                             } else {
                                 "Sandi: Belum diatur"
                             },
@@ -468,7 +468,7 @@ private fun StudentGuardianCredentialEditorItem(
                         )
                         Text(
                             text = if (student.isGuardianPasswordConfigured) {
-                                "Sandi: •••••••• (SHA-256)"
+                                "Sandi: •••••••• (terenkripsi)"
                             } else {
                                 "Sandi: Belum diatur"
                             },
@@ -768,7 +768,7 @@ fun StudentGuardianCredentialSectionCard(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = if (student.isStudentPasswordConfigured) "Sandi: •••••••• (SHA-256)" else "Sandi: Belum diatur",
+                            text = if (student.isStudentPasswordConfigured) "Sandi: •••••••• (terenkripsi)" else "Sandi: Belum diatur",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace
@@ -798,7 +798,7 @@ fun StudentGuardianCredentialSectionCard(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = if (student.isGuardianPasswordConfigured) "Sandi: •••••••• (SHA-256)" else "Sandi: Belum diatur",
+                            text = if (student.isGuardianPasswordConfigured) "Sandi: •••••••• (terenkripsi)" else "Sandi: Belum diatur",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontFamily = FontFamily.Monospace

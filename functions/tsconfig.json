@@ -13,5 +13,5 @@
     "sourceMap": true
   },
   "compileOnSave": true,
-  "include": ["index.ts"]
+  "include": ["index.ts", "midtransLogic.ts"]
 }

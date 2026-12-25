@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.compose.ui.graphics.Color
+import com.example.util.PasswordHasher
 
 enum class UserRole(
     val code: String,
@@ -330,8 +331,8 @@ data class UserProfile(
     val updatedBy: String = "Den Bagus widodo",
     val updatedAt: String = "28 Okt 2026"
 ) {
-    private fun isSha256Hex(value: String): Boolean =
-        value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    private fun isStoredPasswordHash(value: String): Boolean =
+        PasswordHasher.isStoredPasswordHash(value)
 
     val effectiveUsername: String
         get() = username.ifBlank {
@@ -351,7 +352,7 @@ data class UserProfile(
         get() = password.trim()
 
     val isPasswordEncrypted: Boolean
-        get() = password.trim().isNotBlank() && isSha256Hex(password.trim())
+        get() = password.trim().isNotBlank() && isStoredPasswordHash(password.trim())
 }
 
 data class OneTimeCredentialEntry(

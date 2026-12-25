@@ -1,39 +1,21 @@
 /**
- * Standalone unit tests for Midtrans webhook signature & status mapping logic.
- * Run with: node --test functions/test/webhook.test.js
+ * Unit tests for production Midtrans helpers and Storage-claim derivation.
+ *
+ * Run `npm test` from `functions/` (it builds TypeScript first), or
+ * `npm run build && node --test test/webhook.test.js`.
  */
 const crypto = require("node:crypto");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-
-function verifyMidtransSignature(orderId, statusCode, grossAmount, signatureKey, serverKey) {
-  if (!orderId || !statusCode || !grossAmount || !signatureKey || !serverKey) {
-    return false;
-  }
-  const raw = `${orderId}${statusCode}${grossAmount}${serverKey}`;
-  const expectedHex = crypto.createHash("sha512").update(raw, "utf8").digest("hex");
-  const expectedBuf = Buffer.from(expectedHex, "utf8");
-  const actualBuf = Buffer.from(String(signatureKey).trim().toLowerCase(), "utf8");
-  if (expectedBuf.length !== actualBuf.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(expectedBuf, actualBuf);
-}
-
-function mapGatewayStatus(transactionStatus, fraudStatus) {
-  const s = String(transactionStatus || "").trim().toLowerCase();
-  const f = String(fraudStatus || "").trim().toLowerCase();
-  if (s === "capture") {
-    if (f === "deny") return "CANCEL";
-    if (f === "challenge") return "PENDING";
-    return "SETTLEMENT";
-  }
-  if (s === "settlement" || s === "success") return "SETTLEMENT";
-  if (s === "expire") return "EXPIRE";
-  if (s === "cancel" || s === "deny") return "CANCEL";
-  if (s === "failure") return "FAILURE";
-  return "PENDING";
-}
+const {
+  buildStorageClaims,
+  hasExpectedAmountMismatch,
+  isSafeOrderId,
+  isSettledMidtransStatus,
+  mapGatewayStatus,
+  sanitizeAmount,
+  verifyMidtransSignature,
+} = require("../lib/midtransLogic");
 
 test("verifyMidtransSignature accepts valid SHA-512 signature and rejects tampered payload", () => {
   const serverKey = "SB-Mid-server-test-key";
@@ -45,6 +27,7 @@ test("verifyMidtransSignature accepts valid SHA-512 signature and rejects tamper
   assert.equal(verifyMidtransSignature("ORDER-123", "200", "50000.00", sig, serverKey), true);
   assert.equal(verifyMidtransSignature("ORDER-123", "200", "10000.00", sig, serverKey), false);
   assert.equal(verifyMidtransSignature("ORDER-123", "200", "50000.00", "bad", serverKey), false);
+  assert.equal(verifyMidtransSignature("ORDER-123", "200", "50000.00", sig, ""), false);
 });
 
 test("mapGatewayStatus handles capture fraud_status properly", () => {
@@ -54,4 +37,57 @@ test("mapGatewayStatus handles capture fraud_status properly", () => {
   assert.equal(mapGatewayStatus("settlement", ""), "SETTLEMENT");
   assert.equal(mapGatewayStatus("expire", ""), "EXPIRE");
   assert.equal(mapGatewayStatus("failure", ""), "FAILURE");
+});
+
+test("settlement detection does not credit challenged captures", () => {
+  assert.equal(isSettledMidtransStatus("settlement", "accept"), true);
+  assert.equal(isSettledMidtransStatus("capture", "accept"), true);
+  assert.equal(isSettledMidtransStatus("capture", "challenge"), false);
+  assert.equal(isSettledMidtransStatus("capture", "deny"), false);
+  assert.equal(isSettledMidtransStatus("pending", "accept"), false);
+});
+
+test("amount and order-id sanitizers fail closed", () => {
+  assert.equal(sanitizeAmount("50000.00"), 50000);
+  assert.equal(sanitizeAmount("50000.49"), 50000);
+  assert.equal(sanitizeAmount(""), 0);
+  assert.equal(sanitizeAmount("-1"), 0);
+  assert.equal(sanitizeAmount("not-a-number"), 0);
+
+  assert.equal(isSafeOrderId("NISWA-STR-123"), true);
+  assert.equal(isSafeOrderId("bad order/id"), false);
+  assert.equal(isSafeOrderId("x"), false);
+});
+
+test("expected amount mismatch is detected only when an expected amount exists", () => {
+  assert.equal(hasExpectedAmountMismatch(50000, 50000), false);
+  assert.equal(hasExpectedAmountMismatch(50000, 10000), true);
+  assert.equal(hasExpectedAmountMismatch("50000.00", 50000), false);
+  assert.equal(hasExpectedAmountMismatch(undefined, 10000), false);
+  assert.equal(hasExpectedAmountMismatch(0, 10000), false);
+});
+
+test("buildStorageClaims only exposes claims for active linked users", () => {
+  assert.deepEqual(
+    buildStorageClaims({
+      isActive: true,
+      role: " guardian ",
+      linkedStudentId: " san_001 ",
+    }),
+    { role: "GUARDIAN", linkedStudentId: "san_001" }
+  );
+
+  assert.deepEqual(
+    buildStorageClaims({
+      isActive: true,
+      role: "treasurer",
+      linkedStudentId: "",
+    }),
+    { role: "TREASURER" }
+  );
+
+  assert.deepEqual(buildStorageClaims({ isActive: false, role: "ADMIN" }), {});
+  assert.deepEqual(buildStorageClaims({ role: "ADMIN" }), {});
+  assert.deepEqual(buildStorageClaims(undefined), {});
+  assert.deepEqual(buildStorageClaims(null), {});
 });

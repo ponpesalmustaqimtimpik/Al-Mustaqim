@@ -1,7 +1,7 @@
 /**
  * NISWA (SIMP Al-Mustaqim) — Firebase Cloud Functions Gen 2 (Canonical Backend)
  *
- * Menyediakan 3 ekspor utama:
+ * Menyediakan 4 ekspor utama:
  * 1) `createTransaction`: Endpoint terautentikasi untuk membuat transaksi Midtrans Snap / Core API (QRIS & BRI VA)
  *    menggunakan MIDTRANS_SERVER_KEY dari Secret Manager tanpa mengekspos kunci ke APK.
  * 2) `midtransWebhook`: Callback resmi Midtrans untuk verifikasi signature SHA-512 dan pembaruan atomik Firestore:
@@ -10,6 +10,8 @@
  *    - `invoices/{invoiceId}` -> status `LUNAS` / `SEBAGIAN` (untuk Syahriah / Tagihan)
  *    - `receipts/KWT-GW-{orderId}` (kuitansi digital otomatis)
  * 3) `midtransProxy`: Express router gabungan (`/createTransaction`, `/checkout`, `/status/:orderId`, `/midtrans-webhook`).
+ * 4) `syncStorageClaims`: Trigger Firestore yang menyelaraskan custom claims Auth (`role`, `linkedStudentId`)
+ *    dari dokumen `users` agar dapat dibaca `storage.rules` pada named database.
  *
  * Variabel Lingkungan Wajib (lihat `functions/.env.example` & Firebase Secret Manager):
  * - MIDTRANS_SERVER_KEY    : (Secret) Server Key Midtrans (SB-Mid-server-* Sandbox / Mid-server-* Production)
@@ -23,7 +25,20 @@ import * as crypto from "crypto";
 import cors from "cors";
 import express, { Request, Response } from "express";
 import * as admin from "firebase-admin";
+import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
+import {
+  buildBasicAuthHeader,
+  buildStorageClaims,
+  formatIndonesianDate,
+  hasExpectedAmountMismatch,
+  isSafeOrderId,
+  isSettledMidtransStatus,
+  isTopUpTransaction,
+  mapGatewayStatus,
+  sanitizeAmount,
+  verifyMidtransSignature,
+} from "./midtransLogic";
 
 if (admin.apps.length === 0) {
   admin.initializeApp();
@@ -112,94 +127,6 @@ function resolveMidtransConfig(isProductionOverride?: boolean): MidtransConfig {
       ? "https://api.midtrans.com"
       : "https://api.sandbox.midtrans.com",
   };
-}
-
-function buildBasicAuthHeader(serverKey: string): string {
-  const token = Buffer.from(`${serverKey}:`, "utf8").toString("base64");
-  return `Basic ${token}`;
-}
-
-function sanitizeAmount(rawAmount: unknown): number {
-  const parsed = Number(rawAmount);
-  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-  return Math.round(parsed);
-}
-
-function formatIndonesianDate(date = new Date()): string {
-  const months = [
-    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
-    "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
-  ];
-  const dd = String(date.getDate()).padStart(2, "0");
-  const mmm = months[date.getMonth()] || "Jan";
-  const yyyy = date.getFullYear();
-  return `${dd} ${mmm} ${yyyy}`;
-}
-
-function isSafeOrderId(orderId: string): boolean {
-  return /^[A-Za-z0-9._-]{3,80}$/.test(orderId);
-}
-
-function verifyMidtransSignature(
-  orderId: string,
-  statusCode: string,
-  grossAmount: string,
-  signatureKey: string,
-  serverKey: string
-): boolean {
-  if (!orderId || !statusCode || !grossAmount || !signatureKey || !serverKey) {
-    return false;
-  }
-  const rawString = `${orderId}${statusCode}${grossAmount}${serverKey}`;
-  const expectedHex = crypto.createHash("sha512").update(rawString, "utf8").digest("hex");
-  const expectedBuf = Buffer.from(expectedHex, "utf8");
-  const actualBuf = Buffer.from(signatureKey.trim().toLowerCase(), "utf8");
-  if (expectedBuf.length !== actualBuf.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(expectedBuf, actualBuf);
-}
-
-function isSettledMidtransStatus(transactionStatus: string, fraudStatus: string): boolean {
-  const normalizedStatus = transactionStatus.trim().toLowerCase();
-  const normalizedFraud = fraudStatus.trim().toLowerCase();
-  if (normalizedStatus === "settlement" || normalizedStatus === "success") {
-    return true;
-  }
-  if (normalizedStatus === "capture") {
-    return normalizedFraud !== "challenge" && normalizedFraud !== "deny";
-  }
-  return false;
-}
-
-function mapGatewayStatus(
-  transactionStatus: string,
-  fraudStatus: string
-): "PENDING" | "SETTLEMENT" | "EXPIRE" | "CANCEL" | "FAILURE" {
-  const normalizedStatus = transactionStatus.trim().toLowerCase();
-  const normalizedFraud = fraudStatus.trim().toLowerCase();
-  if (normalizedStatus === "capture") {
-    if (normalizedFraud === "deny") return "CANCEL";
-    if (normalizedFraud === "challenge") return "PENDING";
-    return "SETTLEMENT";
-  }
-  if (normalizedStatus === "settlement" || normalizedStatus === "success") return "SETTLEMENT";
-  if (normalizedStatus === "expire") return "EXPIRE";
-  if (normalizedStatus === "cancel" || normalizedStatus === "deny") return "CANCEL";
-  if (normalizedStatus === "failure") return "FAILURE";
-  return "PENDING";
-}
-
-function isTopUpTransaction(purposeType: string, invoiceId: string, itemTitle: string): boolean {
-  const upperPurpose = purposeType.trim().toUpperCase();
-  if (upperPurpose === "TOPUP_SALDO" || upperPurpose === "TOP_UP") return true;
-  if (invoiceId.startsWith("inv_topup_") || invoiceId.startsWith("INV/STR/")) return true;
-  const lowerTitle = itemTitle.toLowerCase();
-  return (
-    lowerTitle.includes("uang saku") ||
-    lowerTitle.includes("top up") ||
-    lowerTitle.includes("setoran saldo")
-  );
 }
 
 async function verifyFirebaseCaller(req: Request): Promise<AuthenticatedCaller> {
@@ -620,6 +547,8 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
       alreadyProcessed: false,
       studentId: "",
       amount: paidAmount,
+      expectedAmount: 0,
+      amountMismatch: false,
     };
 
     const gwRef = db.collection("payment_gateway_transactions").doc(orderId);
@@ -645,6 +574,9 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
       const isTopUp = isTopUpTransaction(purposeType, invoiceId, String(gwData.provider || ""));
       const alreadyReconciled = Boolean(gwData.isReconciled) || pmSnap.exists;
       const shouldSettle = shouldCredit && !alreadyReconciled;
+      const expectedAmount = sanitizeAmount(gwData.grossAmount ?? gwData.expectedAmount);
+      const amountMismatch =
+        shouldSettle && hasExpectedAmountMismatch(expectedAmount, paidAmount);
 
       const studentSnap =
         shouldSettle && studentIdentifier
@@ -678,16 +610,33 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
           id: String(gwData.id || orderId),
           orderId,
           studentId: resolvedStudentId,
-          status: mappedGatewayStatus,
+          // A settled amount that differs from the amount recorded at creation is
+          // quarantined for manual reconciliation instead of being credited.
+          status: amountMismatch ? "PENDING" : mappedGatewayStatus,
           paymentTypeRaw: paymentType,
           midtransTransactionId: transactionId,
           transactionStatusRaw: transactionStatus,
           fraudStatusRaw: fraudStatus,
-          isReconciled: alreadyReconciled || shouldCredit,
+          grossAmount: expectedAmount || paidAmount,
+          paidAmount,
+          amountMismatch,
+          isReconciled: alreadyReconciled || (shouldCredit && !amountMismatch),
           updatedAt: nowMs,
         },
         { merge: true }
       );
+
+      if (amountMismatch) {
+        resultSummary = {
+          credited: false,
+          alreadyProcessed: false,
+          studentId: resolvedStudentId,
+          amount: paidAmount,
+          expectedAmount,
+          amountMismatch: true,
+        };
+        return;
+      }
 
       if (!shouldSettle) {
         resultSummary = {
@@ -695,6 +644,8 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
           alreadyProcessed: alreadyReconciled,
           studentId: resolvedStudentId,
           amount: paidAmount,
+          expectedAmount,
+          amountMismatch: false,
         };
         return;
       }
@@ -804,8 +755,16 @@ async function handleMidtransWebhook(req: Request, res: Response): Promise<Respo
         alreadyProcessed: false,
         studentId: resolvedStudentId,
         amount: paidAmount,
+        expectedAmount,
+        amountMismatch: false,
       };
     });
+
+    if (resultSummary.amountMismatch) {
+      console.error(
+        `Nominal webhook Midtrans tidak cocok untuk order ${orderId}: expected=${resultSummary.expectedAmount} paid=${resultSummary.amount}. Transaksi dikarantina untuk rekonsiliasi manual.`
+      );
+    }
 
     return res.status(200).json({
       received: true,
@@ -913,12 +872,106 @@ app.get("/status/:orderId", async (req: Request, res: Response) => {
   }
 });
 
+function authErrorCode(error: unknown): string {
+  return error && typeof error === "object" && "code" in error
+    ? String((error as { code?: unknown }).code || "")
+    : "";
+}
+
+/**
+ * Resolves the Firebase Auth account for a `users` document.
+ *
+ * The Android app historically writes both `users/{uid}` and
+ * `users/{localUserId}` mirrors. Prefer an explicit `uid` field, then the
+ * document ID, then the document email (for local-ID documents whose role was
+ * changed through the managed-user sync path).
+ */
+async function resolveAuthUserForStorageClaims(
+  documentId: string,
+  userData: Record<string, unknown> | undefined
+): Promise<admin.auth.UserRecord | null> {
+  const candidates = [...new Set([
+    String(userData?.uid || "").trim(),
+    documentId.trim(),
+  ].filter(Boolean))];
+
+  for (const candidate of candidates) {
+    try {
+      return await admin.auth().getUser(candidate);
+    } catch (error) {
+      if (authErrorCode(error) !== "auth/user-not-found") {
+        throw error;
+      }
+    }
+  }
+
+  const email = String(userData?.email || "").trim();
+  if (!email) {
+    return null;
+  }
+  try {
+    return await admin.auth().getUserByEmail(email);
+  } catch (error) {
+    if (authErrorCode(error) === "auth/user-not-found") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Keeps Firebase Auth custom claims aligned with the Firestore user document.
+ *
+ * `storage.rules` reads `role` and `linkedStudentId` from the ID token because
+ * Storage rules cannot perform a Firestore `get()` against this project's
+ * named database. Deleting or deactivating the user document clears those
+ * claims at the next token refresh.
+ */
+export const syncStorageClaims = onDocumentWritten(
+  {
+    document: "users/{userId}",
+    database: FIRESTORE_DATABASE_ID,
+    region: "asia-southeast2",
+  },
+  async (event) => {
+    const documentId = String(event.params.userId || "").trim();
+    if (!documentId) {
+      return;
+    }
+
+    const beforeSnap = event.data?.before;
+    const afterSnap = event.data?.after;
+    const beforeData = beforeSnap?.exists ? beforeSnap.data() : undefined;
+    const afterData = afterSnap?.exists ? afterSnap.data() : undefined;
+    const beforeClaims = buildStorageClaims(beforeData);
+    const afterClaims = buildStorageClaims(afterData);
+
+    // Avoid Auth Admin calls for unrelated profile/preference writes.
+    if (afterData && JSON.stringify(beforeClaims) === JSON.stringify(afterClaims)) {
+      return;
+    }
+
+    const authUser = await resolveAuthUserForStorageClaims(
+      documentId,
+      afterData ?? beforeData
+    );
+    if (!authUser) {
+      console.warn(`Storage claims sync skipped; no Auth user found for users/${documentId}.`);
+      return;
+    }
+
+    await admin.auth().setCustomUserClaims(authUser.uid, afterClaims);
+  }
+);
+
 export const createTransaction = onRequest(
   {
     region: "asia-southeast2",
     secrets: ["MIDTRANS_SERVER_KEY"],
   },
-  handleCreateTransaction
+  async (req, res) => {
+    await handleCreateTransaction(req, res);
+  }
 );
 
 export const midtransWebhook = onRequest(
@@ -926,7 +979,9 @@ export const midtransWebhook = onRequest(
     region: "asia-southeast2",
     secrets: ["MIDTRANS_SERVER_KEY"],
   },
-  handleMidtransWebhook
+  async (req, res) => {
+    await handleMidtransWebhook(req, res);
+  }
 );
 
 export const midtransProxy = onRequest(

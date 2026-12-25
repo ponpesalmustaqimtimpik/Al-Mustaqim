@@ -393,7 +393,7 @@ fun SantriAndGuardianCredentialsTab(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Generate PIN sementara baru atau reset seluruh ${students.size} pasang akun (hanya hash SHA-256 disimpan)",
+                                    text = "Generate PIN sementara baru atau reset seluruh ${students.size} pasang akun (hanya hash PBKDF2 disimpan)",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -631,7 +631,7 @@ fun SantriAndGuardianCredentialsTab(
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
-                                    text = if (student.isStudentPasswordConfigured) "Sandi: •••••••• (SHA-256)" else "Sandi: Belum diatur",
+                                    text = if (student.isStudentPasswordConfigured) "Sandi: •••••••• (terenkripsi)" else "Sandi: Belum diatur",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontFamily = FontFamily.Monospace
@@ -660,7 +660,7 @@ fun SantriAndGuardianCredentialsTab(
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
-                                    text = if (student.isGuardianPasswordConfigured) "Sandi: •••••••• (SHA-256)" else "Sandi: Belum diatur",
+                                    text = if (student.isGuardianPasswordConfigured) "Sandi: •••••••• (terenkripsi)" else "Sandi: Belum diatur",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontFamily = FontFamily.Monospace
@@ -1211,7 +1211,7 @@ fun StaffAndUserRoleManagementTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "User: ${user.effectiveUsername} | Sandi: ${if (user.isPasswordEncrypted) "•••••••• (SHA-256)" else "••••••••"}",
+                                text = "User: ${user.effectiveUsername} | Sandi: ${if (user.isPasswordEncrypted) "•••••••• (terenkripsi)" else "••••••••"}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
