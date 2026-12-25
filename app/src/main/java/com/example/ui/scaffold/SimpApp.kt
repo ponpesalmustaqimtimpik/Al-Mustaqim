@@ -59,6 +59,8 @@ import com.example.ui.screens.*
 import com.example.ui.theme.*
 import com.example.util.WhatsAppPhoneWarningDialogHost
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -179,8 +181,17 @@ fun SimpApp(
     LaunchedEffect(pendingTopUpStudentId, pendingIntentNonce, currentUser.role) {
         pendingTopUpStudentId?.let { stId ->
             val allowed = allowedTabsForRole(currentUser.role)
-            val currentStudents = viewModel.students.value
-            val targetStudent = currentStudents.find { it.id == stId }
+            // MainActivity bersifat exported sehingga aplikasi lain dapat mengirim intent aksi
+            // ini. Tunggu daftar santri termuat, lalu validasi ID tujuan benar-benar ada sebelum
+            // navigasi/tagihan apa pun dibuat; ID tak dikenal dibuang diam-diam tanpa navigasi.
+            val loadedStudents = withTimeoutOrNull(10_000L) {
+                viewModel.students.first { it.isNotEmpty() }
+            } ?: viewModel.students.value
+            val targetStudent = loadedStudents.find { it.id == stId }
+            if (targetStudent == null) {
+                onClearPendingTopUp()
+                return@LaunchedEffect
+            }
             if (targetStudent != null) {
                 when {
                     MainNavigationTab.FINANCE in allowed -> viewModel.setTab(MainNavigationTab.FINANCE)
@@ -208,13 +219,6 @@ fun SimpApp(
                     viewModel.openRoleNotificationCenter(true)
                 }
                 onClearPendingTopUp()
-            } else if (currentStudents.isNotEmpty()) {
-                when {
-                    MainNavigationTab.FINANCE in allowed -> viewModel.setTab(MainNavigationTab.FINANCE)
-                    MainNavigationTab.BILLING_PROOF in allowed -> viewModel.setTab(MainNavigationTab.BILLING_PROOF)
-                    else -> viewModel.openRoleNotificationCenter(true)
-                }
-                onClearPendingTopUp()
             }
         }
     }
@@ -223,21 +227,21 @@ fun SimpApp(
     LaunchedEffect(pendingReminderInvoiceId, pendingIntentNonce, currentUser.role) {
         pendingReminderInvoiceId?.let { invId ->
             val allowed = allowedTabsForRole(currentUser.role)
-            val currentInvoices = viewModel.invoices.value
-            val targetInvoice = currentInvoices.find { it.id == invId }
+            // Sama seperti intent top-up: validasi invoice tujuan ada sebelum navigasi apa pun.
+            val loadedInvoices = withTimeoutOrNull(10_000L) {
+                viewModel.invoices.first { it.isNotEmpty() }
+            } ?: viewModel.invoices.value
+            val targetInvoice = loadedInvoices.find { it.id == invId }
+            if (targetInvoice == null) {
+                onClearPendingReminderInvoice()
+                return@LaunchedEffect
+            }
             if (targetInvoice != null) {
                 when {
                     MainNavigationTab.FINANCE in allowed -> viewModel.setTab(MainNavigationTab.FINANCE)
                     MainNavigationTab.BILLING_PROOF in allowed -> viewModel.setTab(MainNavigationTab.BILLING_PROOF)
                 }
                 viewModel.showReminderNotificationForInvoice(targetInvoice)
-                onClearPendingReminderInvoice()
-            } else if (currentInvoices.isNotEmpty()) {
-                when {
-                    MainNavigationTab.FINANCE in allowed -> viewModel.setTab(MainNavigationTab.FINANCE)
-                    MainNavigationTab.BILLING_PROOF in allowed -> viewModel.setTab(MainNavigationTab.BILLING_PROOF)
-                    else -> viewModel.openRoleNotificationCenter(true)
-                }
                 onClearPendingReminderInvoice()
             }
         }
