@@ -120,6 +120,7 @@ object FirestoreDatabaseExporter {
     )
 
     private val SENSITIVE_EXACT_NORMALIZED_KEYS: Set<String> = setOf(
+        "salt",
         "password",
         "passcode",
         "pin",
@@ -203,7 +204,11 @@ object FirestoreDatabaseExporter {
     fun isSensitiveFieldKey(key: String): Boolean {
         val normalized = key.trim().lowercase(Locale.ROOT).replace("_", "").replace("-", "")
         if (normalized in SENSITIVE_EXACT_NORMALIZED_KEYS) return true
-        return normalized.endsWith("password") ||
+        // Salt PIN/password (mis. "salt", "pinSalt", "password_salt", "saltValue") wajib ikut
+        // diredaksi: pasangan salt + hash memungkinkan brute-force offline PIN pendek.
+        return normalized.endsWith("salt") ||
+            normalized.startsWith("salt") ||
+            normalized.endsWith("password") ||
             normalized.endsWith("passcode") ||
             normalized.endsWith("pinhash") ||
             normalized.endsWith("passwordhash") ||

@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import com.example.data.repository.UnifiedCloudConfig
+
 data class AuditLog(
     val id: String,
     val timestamp: String,
@@ -41,7 +43,7 @@ data class InstitutionSettings(
     val institutionName: String = "Pondok Pesantren Al-Mustaqim",
     val motto: String = "Mencetak Generasi Qur'ani, Berakhlak Mulia & Mandiri",
     val address: String = "Dusun Timpik, RT 03 / RW 09, Kec. Susukan, Kab. Semarang, Jawa Tengah 50777",
-    val email: String = "ponpesalmustaqimtimpik@gmail.com",
+    val email: String = UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
     val phone: String = "+62 813-2890-4412",
     val leaderName: String = "Dr. K.H. Ahmad Mustaqim",
     val academicYear: String = "2026/2027",
@@ -84,7 +86,7 @@ data class AutoSyncState(
     val lastSyncSummary: String = "Semua data tersinkron",
     val isFirestoreAccountConfigured: Boolean = true,
     val isFirebaseAuthConnected: Boolean = false,
-    val firestoreAccountEmail: String = "ponpesalmustaqimtimpik@gmail.com",
+    val firestoreAccountEmail: String = UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
     val firestoreAccountLabel: String = "Cloud Al-Mustaqim",
     val firestoreProjectId: String = "gen-lang-client-0194287220",
     val firestoreDatabaseId: String = "ai-studio-android-simpalmu-978df446-9cd1-43f1-86fd-e6c0fbc784b8",

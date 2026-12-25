@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.Button
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -42,8 +43,10 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +76,7 @@ import com.example.ui.theme.StatusError
 import com.example.util.DapurSantriPdfGenerator
 import com.example.util.PdfReportGenerator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -114,13 +118,8 @@ fun DapurSantriScreen(
 
     if (!isUnlocked) {
         DapurSantriLockScreen(
-            onVerifyPassword = { candidate ->
-                val valid = store.verifyAccessPassword(candidate)
-                if (valid) {
-                    isUnlocked = true
-                }
-                valid
-            }
+            store = store,
+            onUnlocked = { isUnlocked = true }
         )
         return
     }
@@ -170,6 +169,19 @@ fun DapurSantriScreen(
         contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { isUnlocked = false },
+                modifier = Modifier.testTag("dapur_relock_button"),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Kunci DapurSantri"
+                )
+            }
+        },
         bottomBar = {
             NavigationBar(
                 windowInsets = WindowInsets(0, 0, 0, 0),
@@ -334,20 +346,153 @@ fun DapurSantriScreen(
     }
 }
 
+private enum class DapurLockMode { UNLOCK, SETUP_NEW_PASSWORD, CHANGE_PASSWORD }
+
+@Composable
+private fun DapurPasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    testTag: String,
+    isError: Boolean = false,
+    supportingErrorText: String? = null,
+    imeAction: ImeAction = ImeAction.Done,
+    onDone: () -> Unit = {}
+) {
+    var showPassword by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        isError = isError,
+        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(
+                onClick = { showPassword = !showPassword },
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(
+                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = if (showPassword) "Sembunyikan Sandi" else "Tampilkan Sandi"
+                )
+            }
+        },
+        supportingText = supportingErrorText?.let { err ->
+            { Text(text = err, color = StatusError) }
+        },
+        shape = RoundedCornerShape(14.dp),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Text,
+            imeAction = imeAction
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    )
+}
+
+/**
+ * Layar kunci DapurSantri. Pada perangkat yang masih memakai sandi bawaan lama (satu spasi),
+ * pengguna dipaksa menetapkan sandi baru (>= [DapurSantriStore.MIN_ACCESS_PASSWORD_LENGTH]
+ * karakter) sebelum konten terbuka; setelah itu tersedia mode ganti sandi manual. Lockout
+ * sementara akibat percobaan gagal ditampilkan sebagai hitung mundur dan menonaktifkan tombol.
+ */
 @Composable
 private fun DapurSantriLockScreen(
-    onVerifyPassword: (String) -> Boolean
+    store: DapurSantriStore,
+    onUnlocked: () -> Unit
 ) {
+    var mode by remember {
+        mutableStateOf(
+            if (store.isUsingDefaultPassword()) DapurLockMode.SETUP_NEW_PASSWORD
+            else DapurLockMode.UNLOCK
+        )
+    }
     var passwordInput by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
+    var currentPasswordInput by remember { mutableStateOf("") }
+    var newPasswordInput by remember { mutableStateOf("") }
+    var confirmPasswordInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var lockRemainingSeconds by remember { mutableStateOf(store.accessLockRemainingSeconds()) }
+
+    LaunchedEffect(lockRemainingSeconds) {
+        if (lockRemainingSeconds > 0L) {
+            delay(1_000L)
+            lockRemainingSeconds = store.accessLockRemainingSeconds()
+        }
+    }
+
+    val clearError: () -> Unit = { if (errorMessage != null) errorMessage = null }
+    val isLockedOut = lockRemainingSeconds > 0L
 
     val attemptUnlock = {
-        if (!onVerifyPassword(passwordInput)) {
-            errorMessage = "Sandi salah. Silakan masukkan sandi DapurSantri yang benar."
-        } else {
+        if (store.verifyAccessPassword(passwordInput)) {
             errorMessage = null
+            onUnlocked()
+        } else {
+            lockRemainingSeconds = store.accessLockRemainingSeconds()
+            errorMessage = if (lockRemainingSeconds > 0L) {
+                "Terlalu banyak percobaan gagal. Silakan tunggu ${lockRemainingSeconds} detik."
+            } else {
+                "Sandi salah. Silakan masukkan sandi DapurSantri yang benar."
+            }
         }
+    }
+
+    val submitSetupPassword = {
+        when {
+            newPasswordInput.length < DapurSantriStore.MIN_ACCESS_PASSWORD_LENGTH ->
+                errorMessage = "Sandi baru minimal ${DapurSantriStore.MIN_ACCESS_PASSWORD_LENGTH} karakter."
+            newPasswordInput != confirmPasswordInput ->
+                errorMessage = "Konfirmasi sandi tidak sama dengan sandi baru."
+            else -> {
+                // Mode ini hanya aktif saat sandi masih bawaan, sehingga sandi lama terverifikasi
+                // di dalam changeAccessPassword adalah bawaan (" ").
+                val result = store.changeAccessPassword(" ", newPasswordInput)
+                if (result.isSuccess) {
+                    errorMessage = null
+                    onUnlocked()
+                } else {
+                    errorMessage = result.exceptionOrNull()?.message ?: "Gagal menetapkan sandi baru."
+                }
+            }
+        }
+    }
+
+    val submitChangePassword = {
+        when {
+            newPasswordInput.length < DapurSantriStore.MIN_ACCESS_PASSWORD_LENGTH ->
+                errorMessage = "Sandi baru minimal ${DapurSantriStore.MIN_ACCESS_PASSWORD_LENGTH} karakter."
+            newPasswordInput != confirmPasswordInput ->
+                errorMessage = "Konfirmasi sandi tidak sama dengan sandi baru."
+            else -> {
+                val result = store.changeAccessPassword(currentPasswordInput, newPasswordInput)
+                if (result.isSuccess) {
+                    errorMessage = null
+                    currentPasswordInput = ""
+                    newPasswordInput = ""
+                    confirmPasswordInput = ""
+                    infoMessage = "Sandi berhasil diubah. Silakan buka DapurSantri dengan sandi baru."
+                    mode = DapurLockMode.UNLOCK
+                } else {
+                    errorMessage = result.exceptionOrNull()?.message ?: "Gagal mengganti sandi."
+                }
+            }
+        }
+    }
+
+    val (title, subtitle) = when (mode) {
+        DapurLockMode.UNLOCK ->
+            "Akses DapurSantri" to "Masukkan sandi akses."
+        DapurLockMode.SETUP_NEW_PASSWORD ->
+            "Tetapkan Sandi DapurSantri" to
+                "Demi keamanan, sandi bawaan lama sudah tidak dipakai. Tetapkan sandi baru " +
+                "(minimal ${DapurSantriStore.MIN_ACCESS_PASSWORD_LENGTH} karakter) untuk membuka DapurSantri."
+        DapurLockMode.CHANGE_PASSWORD ->
+            "Ganti Sandi DapurSantri" to "Masukkan sandi saat ini dan sandi baru."
     }
 
     Box(
@@ -390,76 +535,168 @@ private fun DapurSantriLockScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Akses DapurSantri",
+                        text = title,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Masukkan sandi akses.",
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
 
-                OutlinedTextField(
-                    value = passwordInput,
-                    onValueChange = {
-                        passwordInput = it
-                        if (errorMessage != null) errorMessage = null
-                    },
-                    label = { Text("Sandi DapurSantri") },
-                    singleLine = true,
-                    isError = errorMessage != null,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { showPassword = !showPassword },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                if (isLockedOut) {
+                    Text(
+                        text = "Terlalu banyak percobaan gagal. Coba lagi dalam $lockRemainingSeconds detik.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusError,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (mode == DapurLockMode.UNLOCK && infoMessage != null) {
+                    Text(
+                        text = infoMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                when (mode) {
+                    DapurLockMode.UNLOCK -> {
+                        DapurPasswordField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it; clearError() },
+                            label = "Sandi DapurSantri",
+                            testTag = "dapur_password_input",
+                            isError = errorMessage != null,
+                            supportingErrorText = errorMessage,
+                            onDone = { if (!isLockedOut) attemptUnlock() }
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Button(
+                            onClick = { attemptUnlock() },
+                            enabled = !isLockedOut,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("dapur_unlock_button")
                         ) {
                             Icon(
-                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showPassword) "Sembunyikan Sandi" else "Tampilkan Sandi"
+                                imageVector = Icons.Default.LockOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = "Buka DapurSantri",
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                    },
-                    supportingText = errorMessage?.let { err ->
-                        { Text(text = err, color = StatusError) }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { attemptUnlock() }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dapur_password_input")
-                )
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                Button(
-                    onClick = attemptUnlock,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("dapur_unlock_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LockOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(
-                        text = "Buka DapurSantri",
-                        fontWeight = FontWeight.Bold
-                    )
+                        TextButton(
+                            onClick = {
+                                mode = DapurLockMode.CHANGE_PASSWORD
+                                errorMessage = null
+                                infoMessage = null
+                            },
+                            modifier = Modifier.testTag("dapur_change_password_entry")
+                        ) {
+                            Text(text = "Ganti Sandi")
+                        }
+                    }
+                    DapurLockMode.SETUP_NEW_PASSWORD -> {
+                        DapurPasswordField(
+                            value = newPasswordInput,
+                            onValueChange = { newPasswordInput = it; clearError() },
+                            label = "Sandi Baru",
+                            testTag = "dapur_new_password_input",
+                            isError = errorMessage != null,
+                            supportingErrorText = errorMessage,
+                            imeAction = ImeAction.Next
+                        )
+                        DapurPasswordField(
+                            value = confirmPasswordInput,
+                            onValueChange = { confirmPasswordInput = it; clearError() },
+                            label = "Konfirmasi Sandi Baru",
+                            testTag = "dapur_confirm_password_input",
+                            onDone = { if (!isLockedOut) submitSetupPassword() }
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Button(
+                            onClick = { submitSetupPassword() },
+                            enabled = !isLockedOut,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("dapur_set_password_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LockOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = "Atur Sandi & Buka DapurSantri",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    DapurLockMode.CHANGE_PASSWORD -> {
+                        DapurPasswordField(
+                            value = currentPasswordInput,
+                            onValueChange = { currentPasswordInput = it; clearError() },
+                            label = "Sandi Saat Ini",
+                            testTag = "dapur_current_password_input",
+                            isError = errorMessage != null,
+                            supportingErrorText = errorMessage,
+                            imeAction = ImeAction.Next
+                        )
+                        DapurPasswordField(
+                            value = newPasswordInput,
+                            onValueChange = { newPasswordInput = it; clearError() },
+                            label = "Sandi Baru",
+                            testTag = "dapur_new_password_input",
+                            imeAction = ImeAction.Next
+                        )
+                        DapurPasswordField(
+                            value = confirmPasswordInput,
+                            onValueChange = { confirmPasswordInput = it; clearError() },
+                            label = "Konfirmasi Sandi Baru",
+                            testTag = "dapur_confirm_password_input",
+                            onDone = { if (!isLockedOut) submitChangePassword() }
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Button(
+                            onClick = { submitChangePassword() },
+                            enabled = !isLockedOut,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("dapur_submit_change_password_button")
+                        ) {
+                            Text(
+                                text = "Simpan Sandi Baru",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                mode = DapurLockMode.UNLOCK
+                                errorMessage = null
+                            },
+                            modifier = Modifier.testTag("dapur_change_password_back")
+                        ) {
+                            Text(text = "Kembali")
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.BuildConfig
 import com.example.data.model.AutoSyncStatus
 import com.example.data.model.PocketMoneyTransaction
 import com.example.data.model.PocketMoneyType
@@ -13,7 +14,15 @@ import java.util.UUID
  * ADMIN, TREASURER, TEACHER, DIRECTOR, STUDENT_OFFICER, GUARDIAN, STUDENT) di semua perangkat.
  */
 object UnifiedCloudConfig {
-    const val CANONICAL_CLOUD_ACCOUNT_EMAIL = "ponpesalmustaqimtimpik@gmail.com"
+    // Literal fallback SATU-SATUNYA untuk email akun cloud bootstrap. Nilai normal dibaca dari
+    // BuildConfig.SIMP_BOOTSTRAP_ACCOUNT_EMAIL (.env / .env.example via secrets-gradle-plugin)
+    // agar rotasi akun tidak memerlukan perubahan tersebar di banyak file.
+    private const val FALLBACK_CLOUD_ACCOUNT_EMAIL = "ponpesalmustaqimtimpik@gmail.com"
+
+    val CANONICAL_CLOUD_ACCOUNT_EMAIL: String =
+        runCatching { BuildConfig.SIMP_BOOTSTRAP_ACCOUNT_EMAIL }.getOrDefault("")
+            .trim()
+            .ifBlank { FALLBACK_CLOUD_ACCOUNT_EMAIL }
     const val CANONICAL_CLOUD_ACCOUNT_LABEL = "Cloud Utama PP Al-Mustaqim"
     const val CANONICAL_SYNC_CLUSTER_CODE = "NISWA-ALMUSTAQIM-SYNC"
     const val CANONICAL_FIRESTORE_PROJECT_ID = "gen-lang-client-0194287220"

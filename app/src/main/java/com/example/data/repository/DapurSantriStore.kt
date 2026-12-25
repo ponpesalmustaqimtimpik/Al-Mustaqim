@@ -15,6 +15,7 @@ import com.example.data.model.DapurSantriUiState
 import com.example.data.model.DapurShoppingEntry
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.OperationalExpense
+import com.example.util.PasswordHasher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -848,15 +849,67 @@ class DapurSantriStore(context: Context) {
         _pendingCloudSyncCount.value = if (markPendingCloud) 1 else 0
     }
 
+    /**
+     * Verifikasi sandi akses dengan format hash aktif (PBKDF2 bila tersedia, legacy SHA-256 bila
+     * belum dimigrasi) dan perbandingan waktu-konstan. Kegagalan beruntun dicatat: setelah
+     * [MAX_FAILED_ATTEMPTS] percobaan, akses dikunci sementara ([LOCKOUT_DURATION_MS]) — termasuk
+     * terhadap sandi yang benar — agar kunci tidak sekadar dekoratif.
+     */
     fun verifyAccessPassword(candidate: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (prefs.getLong(KEY_LOCK_UNTIL_MS, 0L) > now) return false
+
         val storedHash = prefs.getString(KEY_PASSWORD_HASH, null) ?: DEFAULT_PASSWORD_HASH
-        val actualBytes = hashPassword(candidate).toByteArray(Charsets.UTF_8)
-        val expectedBytes = storedHash.toByteArray(Charsets.UTF_8)
-        return MessageDigest.isEqual(actualBytes, expectedBytes)
+        val matches = if (PasswordHasher.isPbkdf2Hash(storedHash)) {
+            PasswordHasher.verifyPassword(candidate, storedHash)
+        } else {
+            MessageDigest.isEqual(
+                hashPassword(candidate).toByteArray(Charsets.UTF_8),
+                storedHash.toByteArray(Charsets.UTF_8)
+            )
+        }
+        if (matches) {
+            prefs.edit()
+                .putInt(KEY_FAILED_ATTEMPTS, 0)
+                .putLong(KEY_LOCK_UNTIL_MS, 0L)
+                .apply()
+            // Migrasi transparan hash legacy -> PBKDF2 untuk sandi non-blank. Sandi default
+            // lama (" ") sengaja tetap legacy karena PasswordHasher menolak sandi blank,
+            // sehingga status "masih default" tetap terdeteksi untuk memaksa penggantian.
+            // Hanya migrasi bila kandidat tanpa spasi tepi: PasswordHasher.verifyPassword
+            // mem-trim kandidat sebelum derivasi, sehingga migrasi sandi berspasi tepi akan
+            // menghasilkan hash yang tidak pernah terverifikasi pada login berikutnya.
+            if (!PasswordHasher.isPbkdf2Hash(storedHash) && candidate.isNotBlank() && candidate == candidate.trim()) {
+                val upgraded = PasswordHasher.hashPbkdf2(candidate)
+                if (upgraded.isNotEmpty()) {
+                    prefs.edit().putString(KEY_PASSWORD_HASH, upgraded).apply()
+                }
+            }
+            return true
+        }
+
+        val failures = prefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        val editor = prefs.edit().putInt(KEY_FAILED_ATTEMPTS, failures)
+        if (failures >= MAX_FAILED_ATTEMPTS) {
+            editor
+                .putLong(KEY_LOCK_UNTIL_MS, now + LOCKOUT_DURATION_MS)
+                .putInt(KEY_FAILED_ATTEMPTS, 0)
+        }
+        editor.apply()
+        return false
+    }
+
+    /** Sisa waktu kunci sementara akibat terlalu banyak percobaan gagal (detik; 0 = tidak terkunci). */
+    fun accessLockRemainingSeconds(): Long {
+        val remainingMs = prefs.getLong(KEY_LOCK_UNTIL_MS, 0L) - System.currentTimeMillis()
+        return if (remainingMs <= 0L) 0L else (remainingMs + 999L) / 1000L
     }
 
     fun isUsingDefaultPassword(): Boolean {
         val storedHash = prefs.getString(KEY_PASSWORD_HASH, null) ?: return true
+        // Format PBKDF2 tidak pernah menyimpan sandi blank bawaan (" "), sehingga
+        // keberadaannya berarti sandi sudah ditetapkan pengguna.
+        if (PasswordHasher.isPbkdf2Hash(storedHash)) return false
         return MessageDigest.isEqual(
             storedHash.toByteArray(Charsets.UTF_8),
             DEFAULT_PASSWORD_HASH.toByteArray(Charsets.UTF_8)
@@ -867,10 +920,22 @@ class DapurSantriStore(context: Context) {
         if (!verifyAccessPassword(currentPassword)) {
             return Result.failure(IllegalArgumentException("Sandi lama tidak sesuai."))
         }
-        if (newPassword.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Sandi baru tidak boleh kosong."))
+        // Normalisasi trim agar konsisten dengan PasswordHasher.verifyPassword yang mem-trim
+        // kandidat; sandi berspasi tepi yang disimpan apa adanya tidak akan pernah cocok.
+        val normalizedPassword = newPassword.trim()
+        if (normalizedPassword.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Sandi baru tidak boleh kosong atau hanya berisi spasi."))
         }
-        prefs.edit().putString(KEY_PASSWORD_HASH, hashPassword(newPassword)).apply()
+        if (normalizedPassword.length < MIN_ACCESS_PASSWORD_LENGTH) {
+            return Result.failure(
+                IllegalArgumentException("Sandi baru minimal $MIN_ACCESS_PASSWORD_LENGTH karakter.")
+            )
+        }
+        val hashed = PasswordHasher.hashPbkdf2(normalizedPassword)
+        if (hashed.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Sandi baru tidak valid."))
+        }
+        prefs.edit().putString(KEY_PASSWORD_HASH, hashed).apply()
         return Result.success(Unit)
     }
 
@@ -891,6 +956,11 @@ class DapurSantriStore(context: Context) {
         private const val KEY_UPDATED_AT = "dapur_snapshot_updated_at"
         private const val KEY_PENDING_CLOUD_SYNC = "dapur_pending_cloud_sync"
         private const val KEY_PASSWORD_HASH = "dapur_access_password_hash_v1"
+        private const val KEY_FAILED_ATTEMPTS = "dapur_access_failed_attempts_v1"
+        private const val KEY_LOCK_UNTIL_MS = "dapur_access_lock_until_ms_v1"
+        const val MIN_ACCESS_PASSWORD_LENGTH = 6
+        private const val MAX_FAILED_ATTEMPTS = 5
+        private const val LOCKOUT_DURATION_MS = 60_000L
         private const val CURRENT_SCHEMA_VERSION = 4
         private const val PASSWORD_SALT = "dapur_santri_lock_v1:"
         // Sandi default sesuai permintaan pengguna: 1 karakter spasi (" ")

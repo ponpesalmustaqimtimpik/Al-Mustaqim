@@ -16,6 +16,7 @@ import com.example.service.PaymentDueReminderWorker
 import com.example.service.PrayerTimeScheduler
 import com.example.service.RfidLowBalanceAlertService
 import com.example.service.StudentAttendanceNotificationService
+import com.example.util.CrashReporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,7 @@ class SimpApplication : Application(), ImageLoaderFactory {
 
     private val appInitExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("SimpApplication", "Background init coroutine failed safely", throwable)
+        CrashReporter.record(throwable, "SimpApplication.backgroundInit")
     }
 
     private val appInitScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appInitExceptionHandler)
@@ -40,11 +42,16 @@ class SimpApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
 
+        // 0. Crashlytics: aktifkan pengumpulan + catat crash fatal/non-fatal (tidak fatal bila
+        // Firebase belum terkonfigurasi; CrashReporter membungkus semua panggilan dengan aman).
+        CrashReporter.init()
+
         // 1. Inisialisasi Repository singleton + muat data offline Room secara asinkron (IO)
         runCatching {
             SimpRepository.getInstance(this)
         }.onFailure { e ->
             Log.e("SimpApplication", "Failed to initialize SimpRepository", e)
+            CrashReporter.record(e, "SimpApplication.repositoryInit")
         }
 
         // 2. Jadwalkan Notification Channels, WorkManager & AlarmManager di background thread
@@ -73,6 +80,7 @@ class SimpApplication : Application(), ImageLoaderFactory {
                 throw ce
             } catch (t: Throwable) {
                 Log.e("SimpApplication", "Failed during startup worker/channel initialization", t)
+                CrashReporter.record(t, "SimpApplication.backgroundWorkers")
             }
         }
     }

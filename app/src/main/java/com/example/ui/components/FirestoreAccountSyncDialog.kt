@@ -519,7 +519,7 @@ fun FirestoreAccountSyncDialog(
                 // Tombol Utama 1: Simpan & Sync Semua
                 Button(
                     onClick = {
-                        val finalEmail = accountEmail.trim().ifBlank { "ponpesalmustaqimtimpik@gmail.com" }
+                        val finalEmail = accountEmail.trim().ifBlank { UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL }
                         val finalLabel = accountLabel.trim().ifBlank { "Cloud Al-Mustaqim" }
                         val finalDevice = deviceName.trim().ifBlank { defaultDeviceModel }
                         val finalCluster = clusterCode.trim().ifBlank { "NISWA-ALMUSTAQIM-SYNC" }
