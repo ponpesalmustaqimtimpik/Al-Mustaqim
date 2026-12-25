@@ -24,6 +24,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.MessageDigest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -254,6 +255,63 @@ class DapurSantriLogicTest {
         val reloaded = DapurSantriStore(context)
         assertFalse(reloaded.verifyAccessPassword(" "))
         assertTrue(reloaded.verifyAccessPassword("dapur2026"))
+    }
+
+    @Test
+    fun changeAccessPassword_rejectsShortOrBlankNewPasswordAndStoresPbkdf2() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val store = DapurSantriStore(context)
+        assertTrue(store.isUsingDefaultPassword())
+        assertTrue(store.changeAccessPassword(" ", "abc").isFailure)
+        assertTrue(store.changeAccessPassword(" ", "      ").isFailure)
+        assertTrue(store.changeAccessPassword(" ", " ").isFailure)
+        assertTrue(store.changeAccessPassword(" ", "dapurBaru1").isSuccess)
+
+        assertFalse(store.isUsingDefaultPassword())
+        val stored = prefs.getString("dapur_access_password_hash_v1", "") ?: ""
+        assertTrue(stored.startsWith("pbkdf2_sha256$"))
+        assertTrue(store.verifyAccessPassword("dapurBaru1"))
+        assertFalse(store.verifyAccessPassword(" "))
+    }
+
+    @Test
+    fun legacyHashPassword_isMigratedToPbkdf2OnSuccessfulVerify() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        // Suntikkan hash legacy SHA-256(salt tetap + sandi) seperti yang tersimpan di versi lama.
+        val legacyPlain = "s3cr3tKuat!"
+        val legacyHash = MessageDigest.getInstance("SHA-256")
+            .digest(("dapur_santri_lock_v1:" + legacyPlain).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        prefs.edit().putString("dapur_access_password_hash_v1", legacyHash).commit()
+
+        val store = DapurSantriStore(context)
+        assertTrue(store.verifyAccessPassword(legacyPlain))
+
+        val upgraded = prefs.getString("dapur_access_password_hash_v1", "") ?: ""
+        assertTrue(upgraded.startsWith("pbkdf2_sha256$"))
+        assertFalse(store.isUsingDefaultPassword())
+        assertTrue(DapurSantriStore(context).verifyAccessPassword(legacyPlain))
+        assertFalse(DapurSantriStore(context).verifyAccessPassword("salah-sandi"))
+    }
+
+    @Test
+    fun accessLock_locksOutAfterRepeatedFailuresIncludingCorrectPassword() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val store = DapurSantriStore(context)
+        repeat(5) { attempt ->
+            assertFalse("percobaan gagal ke-${attempt + 1} harus ditolak", store.verifyAccessPassword("tebakan-$attempt"))
+        }
+        assertTrue(store.accessLockRemainingSeconds() > 0L)
+        // Bahkan sandi bawaan yang benar tidak membuka selama masa kunci.
+        assertFalse(store.verifyAccessPassword(" "))
     }
 
     @Test
