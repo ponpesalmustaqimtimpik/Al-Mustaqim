@@ -50,7 +50,7 @@ import java.util.Locale
  * 4. Rapor Bulanan Terpadu 5-in-1 (Madin, Tahfidz, Presensi, Takziran, Uang Saku) & Cetak Massal 8 KTS per A4
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class ComprehensiveModuleIntegrationTest {
 
     private lateinit var context: Context

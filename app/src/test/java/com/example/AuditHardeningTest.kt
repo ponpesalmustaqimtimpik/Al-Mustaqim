@@ -20,7 +20,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class AuditHardeningTest {
 
     @Test

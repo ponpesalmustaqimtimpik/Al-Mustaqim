@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * Unit Test komprehensif untuk fitur Penerimaan Peserta Didik Baru (PPDB) Pondok Pesantren MTsT Al-Mustaqim.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class PpdbFeatureTest {
 
     private lateinit var context: Context

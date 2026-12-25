@@ -53,6 +53,7 @@ service cloud.firestore {
     // Bootstrap Super Admin email (exact match + verified email only)
     function isBootstrapSuperAdmin() {
       return isAuthenticated() &&
+        ('email_verified' in request.auth.token) &&
         request.auth.token.email_verified == true &&
         authEmail() == 'ponpesalmustaqimtimpik@gmail.com';
     }

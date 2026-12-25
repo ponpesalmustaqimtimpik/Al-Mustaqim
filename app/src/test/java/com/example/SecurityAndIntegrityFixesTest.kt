@@ -24,7 +24,7 @@ import java.util.Calendar
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class SecurityAndIntegrityFixesTest {
 
     private fun makeStudent(

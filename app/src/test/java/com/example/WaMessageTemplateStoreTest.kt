@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
  * Unit test untuk editor naskah WA & penyimpanan template kustom.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class WaMessageTemplateStoreTest {
 
     private val sampleStudent = Student(
