@@ -90,12 +90,15 @@ class FirestoreDatabaseExporterTest {
             "guardianPassword" to "wali_pass",
             "pin" to "135790",
             "pinHash" to "9f86d081884c7d659a2feaa0c55ad015",
+            "salt" to "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+            "pinSalt" to "00112233445566778899aabbccddeeff",
             "fcmToken" to "fcm-token-xyz",
             "nested" to mapOf(
                 "apiKey" to "secret-api-key",
                 "fullName" to "Ahmad Zaky"
             ),
-            "pinjam" to "Kitab Fiqih"
+            "pinjam" to "Kitab Fiqih",
+            "saltValueNote" to "konstanta non-kredensial"
         )
 
         val redacted = FirestoreDatabaseExporter.sanitizeDocumentMap(
@@ -109,6 +112,8 @@ class FirestoreDatabaseExporterTest {
         assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["guardianPassword"])
         assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["pin"])
         assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["pinHash"])
+        assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["salt"])
+        assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["pinSalt"])
         assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["fcmToken"])
         @Suppress("UNCHECKED_CAST")
         val nested = redacted["nested"] as Map<String, Any?>
@@ -116,6 +121,21 @@ class FirestoreDatabaseExporterTest {
         assertEquals("Ahmad Zaky", nested["fullName"])
         // Pastikan kata non-sensitif seperti "pinjam" tidak ikut tersamarkan
         assertEquals("Kitab Fiqih", redacted["pinjam"])
+        // Field yang diawali "salt" tetapi bukan material kredensial tetap diredaksi secara
+        // konservatif (fail-closed) karena tidak dapat dibedakan dari salt PIN sungguhan.
+        assertEquals(FirestoreDatabaseExporter.REDACTED_PLACEHOLDER, redacted["saltValueNote"])
+    }
+
+    @Test
+    fun isSensitiveFieldKey_redactsSaltVariantsButNotOrdinaryFields() {
+        assertTrue(FirestoreDatabaseExporter.isSensitiveFieldKey("salt"))
+        assertTrue(FirestoreDatabaseExporter.isSensitiveFieldKey("Salt"))
+        assertTrue(FirestoreDatabaseExporter.isSensitiveFieldKey("pin_salt"))
+        assertTrue(FirestoreDatabaseExporter.isSensitiveFieldKey("passwordSalt"))
+        assertTrue(FirestoreDatabaseExporter.isSensitiveFieldKey("salt_hash"))
+        assertFalse(FirestoreDatabaseExporter.isSensitiveFieldKey("name"))
+        assertFalse(FirestoreDatabaseExporter.isSensitiveFieldKey("pinjam"))
+        assertFalse(FirestoreDatabaseExporter.isSensitiveFieldKey("studentId"))
     }
 
     @Test
