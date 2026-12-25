@@ -7,6 +7,7 @@ import com.example.data.model.TapTransactionResult
 import com.example.data.repository.SimpRepository
 import com.example.service.RfidCanteenTerminalService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -35,6 +36,80 @@ class RfidCanteenTerminalServiceTest {
         )
         repository.topUpPocketMoneyViaDana("san_001", 300000L, "Wali Santri")
         terminalService = RfidCanteenTerminalService(repository)
+    }
+
+    @Test
+    fun rfidUid_newCardsGetRandomWellFormedAndDistinctUids() {
+        fun sampleStudent(id: String, nis: String, name: String) = com.example.data.model.Student(
+            id = id,
+            nis = nis,
+            nisn = "",
+            fullName = name,
+            nickName = name.substringBefore(" "),
+            gender = com.example.data.model.Gender.PUTRA,
+            birthPlaceDate = "2010-01-01",
+            address = "Timpik",
+            className = "Kelas 1 Ula",
+            roomName = "Kamar Asrama",
+            halaqahGroup = "Halaqah Tahfidz",
+            guardianId = "grd_$id",
+            guardianName = "Wali $name",
+            guardianPhone = "081200000000",
+            guardianRelation = "Ayah",
+            entryYear = "2024"
+        )
+
+        val first = repository.ensureRfidCardForStudent(sampleStudent("san_uid_1", "2024.09.001", "Santri Satu"))
+        val second = repository.ensureRfidCardForStudent(sampleStudent("san_uid_2", "2024.09.002", "Santri Dua"))
+
+        val uidRegex = Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){3}$")
+        assertTrue("UID pertama tidak berformat fisik: ${first.rfidUid}", uidRegex.matches(first.rfidUid))
+        assertTrue("UID kedua tidak berformat fisik: ${second.rfidUid}", uidRegex.matches(second.rfidUid))
+        assertTrue(
+            "UID kartu baru tidak boleh sama/deterministik: ${first.rfidUid} vs ${second.rfidUid}",
+            first.rfidUid != second.rfidUid
+        )
+    }
+
+    @Test
+    fun rfidPin_resetStoresPbkdf2HashAndVerifyAcceptsOnlyCorrectPin() {
+        repository.resetRfidPin("san_001", "7890")
+
+        val card = repository.rfidCards.value["san_001"]
+        assertNotNull(card)
+        card!!
+        assertTrue("PIN tersimpan harus PBKDF2: ${card.pinHash}", card.pinHash.startsWith("pbkdf2_sha256$"))
+        assertEquals(4, card.pinLength)
+        assertTrue(repository.pocketMoneyRepository.verifyRfidPinAndUpgrade("san_001", "7890"))
+        assertFalse(repository.pocketMoneyRepository.verifyRfidPinAndUpgrade("san_001", "0000"))
+
+        // PIN tidak valid (bukan 4 digit angka) ditolak dan hash lama tetap berlaku.
+        repository.resetRfidPin("san_001", "12ab")
+        assertTrue(repository.pocketMoneyRepository.verifyRfidPinAndUpgrade("san_001", "7890"))
+    }
+
+    @Test
+    fun rfidPin_legacyPlaintextUpgradesToPbkdf2OnSuccessfulVerify() {
+        // Kartu legacy dengan PIN plaintext tersimpan (data lama sebelum hashing diaktifkan).
+        repository.updateRfidCard(
+            com.example.data.model.StudentRfidCard(
+                cardId = "RFID-2026-0001",
+                studentId = "san_001",
+                studentName = "Farhan Al-Habsyi",
+                studentNis = "2024.01.001",
+                pinHash = "4321",
+                pinLength = 0
+            )
+        )
+
+        assertTrue(repository.pocketMoneyRepository.verifyRfidPinAndUpgrade("san_001", "4321"))
+
+        val upgraded = repository.rfidCards.value["san_001"]
+        assertNotNull(upgraded)
+        upgraded!!
+        assertTrue("plaintext harus ter-upgrade ke PBKDF2: ${upgraded.pinHash}", upgraded.pinHash.startsWith("pbkdf2_sha256$"))
+        assertEquals(4, upgraded.pinLength)
+        assertFalse(repository.pocketMoneyRepository.verifyRfidPinAndUpgrade("san_001", "9999"))
     }
 
     @Test

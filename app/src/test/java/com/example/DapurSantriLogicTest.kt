@@ -34,6 +34,13 @@ import kotlin.random.Random
 @Config(sdk = [35])
 class DapurSantriLogicTest {
 
+    /** Bersihkan kedua berkas prefs (plaintext lama + terenkripsi) agar reset test tuntas. */
+    private fun clearDapurPrefs(context: Context) {
+        listOf("dapur_santri_prefs", "dapur_santri_prefs_enc").forEach { name ->
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
+
     @Test
     fun formatRupiahUsesDotThousandSeparators() {
         assertEquals("Rp 1.900.000", formatRupiahDapur(1_900_000L))
@@ -175,7 +182,7 @@ class DapurSantriLogicTest {
     @Test
     fun sharedPreferencesPersistsSettingsWeeklySpicesMenuEditsPricesAndCheckStates() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store1 = DapurSantriStore(context)
         store1.updateAnggaran(2_200_000L)
@@ -220,7 +227,7 @@ class DapurSantriLogicTest {
     @Test
     fun raisingStudentCountRescalesActualPricesAndScaledGasAccurately() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store = DapurSantriStore(context)
         val firstKey = store.uiState.value.shoppingList.first().key
@@ -241,7 +248,7 @@ class DapurSantriLogicTest {
     @Test
     fun accessPasswordDefaultsToSingleSpaceAndRejectsEmptyOrWrongInput() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store = DapurSantriStore(context)
         assertTrue(store.verifyAccessPassword(" "))
@@ -260,7 +267,7 @@ class DapurSantriLogicTest {
     @Test
     fun changeAccessPassword_rejectsShortOrBlankNewPasswordAndStoresPbkdf2() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE)
+        val prefs = DapurSantriStore.openDapurPrefs(context)
         prefs.edit().clear().commit()
 
         val store = DapurSantriStore(context)
@@ -280,7 +287,7 @@ class DapurSantriLogicTest {
     @Test
     fun legacyHashPassword_isMigratedToPbkdf2OnSuccessfulVerify() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE)
+        val prefs = DapurSantriStore.openDapurPrefs(context)
         prefs.edit().clear().commit()
 
         // Suntikkan hash legacy SHA-256(salt tetap + sandi) seperti yang tersimpan di versi lama.
@@ -303,7 +310,7 @@ class DapurSantriLogicTest {
     @Test
     fun accessLock_locksOutAfterRepeatedFailuresIncludingCorrectPassword() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store = DapurSantriStore(context)
         repeat(5) { attempt ->
@@ -328,7 +335,7 @@ class DapurSantriLogicTest {
     @Test
     fun shoppingListPdfSectionsFileProviderUriAndWhatsAppSummaryWorkCorrectly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store = DapurSantriStore(context)
         store.updateJumlahSantri(75)
@@ -381,7 +388,7 @@ class DapurSantriLogicTest {
     @Test
     fun gasScaleFloorPerPortionCostAndMenuNotesPersistCorrectly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store = DapurSantriStore(context)
         // Kecilkan jumlah santri ke 10 (scaleFactor = 0.2), gas tetap minimal 50% (88.000)
@@ -409,7 +416,7 @@ class DapurSantriLogicTest {
     @Test
     fun budgetCycleSwitchingRescalesTotalsAndBuildsWeeklyToMonthlyComparison() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        clearDapurPrefs(context)
 
         val store = DapurSantriStore(context)
         val weekly = store.uiState.value
@@ -469,7 +476,7 @@ class DapurSantriLogicTest {
     @Test
     fun v3MonthlySnapshotMigratesBackToWeeklyWhilePreservingMenu() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = context.getSharedPreferences("dapur_santri_prefs", Context.MODE_PRIVATE)
+        val prefs = DapurSantriStore.openDapurPrefs(context)
         prefs.edit().clear().commit()
 
         val legacyJson = org.json.JSONObject().apply {

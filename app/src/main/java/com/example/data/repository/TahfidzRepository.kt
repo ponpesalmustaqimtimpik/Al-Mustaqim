@@ -239,6 +239,27 @@ class TahfidzRepository(
     // =========================================================================
 
     /**
+     * Setelah verifikasi PIN berhasil, bila hash tersimpan masih legacy SHA-256, hitung ulang
+     * sebagai PBKDF2 (salt yang sama) dan tandai entitas belum-sync agar hash baru ikut
+     * tersinkron ke cloud. Best-effort: kegagalan upgrade tidak menggagalkan login yang sudah
+     * terverifikasi; verifikasi berikutnya akan mencoba lagi.
+     */
+    private suspend fun upgradeLegacyPinIfNeeded(
+        salt: String,
+        storedPinHash: String,
+        plainPin: String,
+        updatePin: suspend (newHash: String) -> Unit,
+        markUnsynced: suspend () -> Unit
+    ) {
+        val upgradedHash = TahfidzCurriculumConstants.upgradedPinHashIfLegacy(plainPin, salt, storedPinHash)
+            ?: return
+        runCatching {
+            updatePin(upgradedHash)
+            markUnsynced()
+        }
+    }
+
+    /**
      * Memvalidasi PIN Ustadz secara dinamis.
      * Tidak ada backdoor hardcoded seperti "135790".
      */
@@ -260,6 +281,13 @@ class TahfidzRepository(
 
         // Verifikasi PIN masukan dengan perbandingan waktu konstan (PBKDF2-HMAC-SHA256 / legacy salted SHA-256)
         if (TahfidzCurriculumConstants.verifyPinWithSalt(pinInput.trim(), ustadz.salt, ustadz.pin)) {
+            upgradeLegacyPinIfNeeded(
+                salt = ustadz.salt,
+                storedPinHash = ustadz.pin,
+                plainPin = pinInput.trim(),
+                updatePin = { newHash -> tahfidzDao.updateUstadzPin(ustadz.id, newHash, ustadz.salt) },
+                markUnsynced = { tahfidzDao.markUstadzUnsynced(ustadz.id) }
+            )
             Result.success(ustadz)
         } else {
             Result.failure(IllegalArgumentException("PIN Ustadz salah. Silakan coba kembali."))
@@ -284,6 +312,13 @@ class TahfidzRepository(
         if (!TahfidzCurriculumConstants.verifyPinWithSalt(pinInput.trim(), wali.salt, wali.pin)) {
             return@withContext Result.failure(IllegalArgumentException("PIN Wali Santri salah."))
         }
+        upgradeLegacyPinIfNeeded(
+            salt = wali.salt,
+            storedPinHash = wali.pin,
+            plainPin = pinInput.trim(),
+            updatePin = { newHash -> tahfidzDao.updateWaliPin(wali.id, newHash, wali.salt) },
+            markUnsynced = { tahfidzDao.markWaliUnsynced(wali.id) }
+        )
 
         val santri = tahfidzDao.getSantriById(wali.santriId)
             ?: return@withContext Result.failure(IllegalStateException("Data Santri yang terhubung tidak ditemukan."))
@@ -303,6 +338,13 @@ class TahfidzRepository(
             ?: return@withContext Result.failure(IllegalArgumentException("Santri dengan NIS '$cleanNis' tidak ditemukan."))
 
         if (TahfidzCurriculumConstants.verifyPinWithSalt(pinInput.trim(), santri.salt, santri.pin)) {
+            upgradeLegacyPinIfNeeded(
+                salt = santri.salt,
+                storedPinHash = santri.pin,
+                plainPin = pinInput.trim(),
+                updatePin = { newHash -> tahfidzDao.updateSantriPin(santri.id, newHash, santri.salt) },
+                markUnsynced = { tahfidzDao.markSantriUnsynced(santri.id) }
+            )
             Result.success(santri)
         } else {
             Result.failure(IllegalArgumentException("PIN Santri salah. Silakan periksa kembali."))

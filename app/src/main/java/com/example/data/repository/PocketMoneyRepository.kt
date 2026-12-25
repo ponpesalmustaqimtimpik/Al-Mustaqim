@@ -9,6 +9,9 @@ import com.example.service.PocketMoneyNotification
 import com.example.service.PocketMoneyNotificationService
 import com.example.service.PocketMoneyNotificationType
 import com.google.firebase.auth.FirebaseAuth
+import com.example.util.PasswordHasher
+import java.security.MessageDigest
+import java.security.SecureRandom
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -61,16 +64,63 @@ class PocketMoneyRepository(
         _rfidCards.value = emptyMap()
     }
 
+    // PIN awal kartu yang dibuat otomatis; disimpan sebagai hash PBKDF2 (bukan plaintext)
+    // dan dapat diganti wali/petugas kapan saja lewat resetRfidPin.
+    private fun hashRfidPin(pin: String): String = PasswordHasher.hashPbkdf2(pin.trim())
+
+    private val rfidUidSecureRandom = SecureRandom()
+
+    /**
+     * UID kartu baru dibuat acak kriptografis (4 byte, format "XX:XX:XX:XX" seperti UID fisik).
+     * Cara lama menurunkan UID dari `student.id.hashCode()` dapat ditebak siapa pun yang tahu ID
+     * santri dan rawan tabrakan antar-santri. Kartu yang sudah ada tidak disentuh (UID tersimpan
+     * di lokal/cloud tetap dipakai), generator ini hanya berlaku untuk kartu yang baru dibuat.
+     */
+    private fun generateRandomRfidUid(): String {
+        val bytes = ByteArray(4).also { rfidUidSecureRandom.nextBytes(it) }
+        return bytes.joinToString(":") { "%02X".format(it) }
+    }
+
+    private fun isLegacyPlaintextRfidPin(storedPinHash: String): Boolean =
+        storedPinHash.isNotBlank() && !PasswordHasher.isStoredPasswordHash(storedPinHash)
+
+    /**
+     * Verifikasi PIN kartu terhadap nilai tersimpan: format hash (PBKDF2) lewat PasswordHasher,
+     * plaintext legacy lewat perbandingan waktu-konstan (transisi). Sukses pada plaintext legacy
+     * langsung meng-upgrade penyimpanan lokal + cloud ke PBKDF2 (beserta panjang PIN), sehingga
+     * plaintext berangsur hilang dari perangkat dan Firestore tanpa memutus kartu lama.
+     */
+    fun verifyRfidPinAndUpgrade(studentId: String, candidatePin: String): Boolean {
+        val card = _rfidCards.value[studentId] ?: return false
+        val stored = card.pinHash.trim()
+        if (stored.isEmpty()) return false
+        val matches = if (PasswordHasher.isStoredPasswordHash(stored)) {
+            PasswordHasher.verifyPassword(candidatePin, stored)
+        } else {
+            MessageDigest.isEqual(
+                candidatePin.trim().toByteArray(Charsets.UTF_8),
+                stored.toByteArray(Charsets.UTF_8)
+            )
+        }
+        if (!matches) return false
+        if (isLegacyPlaintextRfidPin(stored)) {
+            val upgraded = card.copy(
+                pinHash = hashRfidPin(candidatePin),
+                pinLength = candidatePin.trim().length
+            )
+            val current = _rfidCards.value.toMutableMap()
+            current[studentId] = upgraded
+            _rfidCards.value = current
+            syncRfidCardToCloud(upgraded)
+        }
+        return true
+    }
+
     fun ensureRfidCardForStudent(student: Student): StudentRfidCard {
         val currentMap = _rfidCards.value.toMutableMap()
         val existing = currentMap[student.id]
         if (existing != null) return existing
 
-        val hexHash = student.id.hashCode()
-        val b1 = String.format(Locale.ROOT, "%02X", (hexHash ushr 24) and 0xFF)
-        val b2 = String.format(Locale.ROOT, "%02X", (hexHash ushr 16) and 0xFF)
-        val b3 = String.format(Locale.ROOT, "%02X", (hexHash ushr 8) and 0xFF)
-        val b4 = String.format(Locale.ROOT, "%02X", hexHash and 0xFF)
         val defaultCard = StudentRfidCard(
             cardId = "RFID-2026-${student.id.takeLast(4).uppercase()}",
             studentId = student.id,
@@ -81,8 +131,9 @@ class PocketMoneyRepository(
             todaySpentAmount = 0L,
             lastSpentDate = "",
             isBlocked = false,
-            rfidUid = "$b1:$b2:$b3:$b4",
-            pinHash = "1234"
+            rfidUid = generateRandomRfidUid(),
+            pinHash = hashRfidPin("1234"),
+            pinLength = 4
         )
         currentMap[student.id] = defaultCard
         _rfidCards.value = currentMap
@@ -96,11 +147,6 @@ class PocketMoneyRepository(
         var modified = false
         studentsList.forEach { student ->
             if (!currentMap.containsKey(student.id)) {
-                val hexHash = student.id.hashCode()
-                val b1 = String.format(Locale.ROOT, "%02X", (hexHash ushr 24) and 0xFF)
-                val b2 = String.format(Locale.ROOT, "%02X", (hexHash ushr 16) and 0xFF)
-                val b3 = String.format(Locale.ROOT, "%02X", (hexHash ushr 8) and 0xFF)
-                val b4 = String.format(Locale.ROOT, "%02X", hexHash and 0xFF)
                 val card = StudentRfidCard(
                     cardId = "RFID-2026-${student.id.takeLast(4).uppercase()}",
                     studentId = student.id,
@@ -111,8 +157,9 @@ class PocketMoneyRepository(
                     todaySpentAmount = 0L,
                     lastSpentDate = "",
                     isBlocked = false,
-                    rfidUid = "$b1:$b2:$b3:$b4",
-                    pinHash = "1234"
+                    rfidUid = generateRandomRfidUid(),
+                    pinHash = hashRfidPin("1234"),
+                    pinLength = 4
                 )
                 currentMap[student.id] = card
                 syncRfidCardToCloud(card)
@@ -1012,6 +1059,7 @@ class PocketMoneyRepository(
                     "isBlocked" to updatedCard.isBlocked,
                     "rfidUid" to updatedCard.rfidUid,
                     "pinHash" to updatedCard.pinHash,
+                    "pinLength" to updatedCard.pinLength,
                     "allowCanteen" to updatedCard.allowCanteen,
                     "allowCooperative" to updatedCard.allowCooperative,
                     "allowLaundry" to updatedCard.allowLaundry,
@@ -2450,6 +2498,16 @@ class PocketMoneyRepository(
     }
 
     fun resetRfidPin(studentId: String, newPin: String) {
+        val normalizedPin = newPin.trim()
+        if (normalizedPin.length != 4 || !normalizedPin.all(Char::isDigit)) {
+            core.addAuditLog(
+                actor = "Wali Santri",
+                role = "Wali",
+                actionType = "RFID_PIN_RESET_REJECTED",
+                description = "Reset PIN kartu RFID untuk santri $studentId ditolak: PIN harus tepat 4 digit angka."
+            )
+            return
+        }
         val current = _rfidCards.value.toMutableMap()
         val existing = current[studentId] ?: StudentRfidCard(
             cardId = "RFID-2026-${studentId.takeLast(4)}",
@@ -2457,7 +2515,7 @@ class PocketMoneyRepository(
             studentName = core._students.value.find { it.id == studentId }?.fullName ?: "Santri",
             studentNis = core._students.value.find { it.id == studentId }?.nis ?: "-"
         )
-        val updated = existing.copy(pinHash = newPin)
+        val updated = existing.copy(pinHash = hashRfidPin(normalizedPin), pinLength = normalizedPin.length)
         current[studentId] = updated
         _rfidCards.value = current
         syncRfidCardToCloud(updated)
@@ -2543,6 +2601,7 @@ class PocketMoneyRepository(
             "isBlocked" to card.isBlocked,
             "rfidUid" to card.rfidUid,
             "pinHash" to card.pinHash,
+            "pinLength" to card.pinLength,
             "allowCanteen" to card.allowCanteen,
             "allowCooperative" to card.allowCooperative,
             "allowLaundry" to card.allowLaundry,
@@ -2870,7 +2929,8 @@ class PocketMoneyRepository(
                         lastSpentDate = doc.getString("lastSpentDate") ?: "",
                         isBlocked = doc.getBoolean("isBlocked") ?: false,
                         rfidUid = doc.getString("rfidUid") ?: "",
-                        pinHash = doc.getString("pinHash") ?: "1234",
+                        pinHash = doc.getString("pinHash") ?: "",
+                        pinLength = doc.getLong("pinLength")?.toInt() ?: 0,
                         allowCanteen = doc.getBoolean("allowCanteen") ?: true,
                         allowCooperative = doc.getBoolean("allowCooperative") ?: true,
                         allowLaundry = doc.getBoolean("allowLaundry") ?: true,

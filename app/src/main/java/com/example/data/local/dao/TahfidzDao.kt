@@ -60,6 +60,9 @@ interface TahfidzDao {
     @Query("UPDATE tbl_santri SET is_synced = 1, updated_at = :timestamp WHERE id = :id")
     suspend fun markSantriSynced(id: String, timestamp: Long = System.currentTimeMillis())
 
+    @Query("UPDATE tbl_santri SET is_synced = 0 WHERE id = :id")
+    suspend fun markSantriUnsynced(id: String)
+
     // =========================================================================
     // 2. TBL_USTADZ OPERATIONS
     // =========================================================================
@@ -96,6 +99,9 @@ interface TahfidzDao {
     @Query("UPDATE tbl_ustadz SET is_synced = 1, updated_at = :timestamp WHERE id = :id")
     suspend fun markUstadzSynced(id: String, timestamp: Long = System.currentTimeMillis())
 
+    @Query("UPDATE tbl_ustadz SET is_synced = 0 WHERE id = :id")
+    suspend fun markUstadzUnsynced(id: String)
+
     // =========================================================================
     // 3. TBL_WALI OPERATIONS
     // =========================================================================
@@ -128,6 +134,9 @@ interface TahfidzDao {
 
     @Query("UPDATE tbl_wali SET is_synced = 1, updated_at = :timestamp WHERE id = :id")
     suspend fun markWaliSynced(id: String, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE tbl_wali SET is_synced = 0 WHERE id = :id")
+    suspend fun markWaliUnsynced(id: String)
 
     // =========================================================================
     // 4. TBL_SETORAN_HARIAN OPERATIONS

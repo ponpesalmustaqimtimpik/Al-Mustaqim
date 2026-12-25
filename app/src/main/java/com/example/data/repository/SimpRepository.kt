@@ -96,7 +96,7 @@ class SimpRepository {
         ),
         UserProfile(
             id = "usr_teacher",
-            email = "idsayakriwil@gmail.com",
+            email = "musyrif.tahfidz@almustaqim.id",
             name = "Ust. widodo",
             phone = "0857-0022-0282",
             role = UserRole.TEACHER,

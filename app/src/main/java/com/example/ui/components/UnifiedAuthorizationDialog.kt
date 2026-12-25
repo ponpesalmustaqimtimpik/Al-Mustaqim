@@ -57,6 +57,9 @@ fun UnifiedAuthorizationDialog(
     title: String = "Otorisasi Keamanan NISWA",
     subtitle: String = "Verifikasi identitas untuk melanjutkan aksi ini.",
     expectedPin: String = "",
+    // Panjang PIN asli bila nilai tersimpan sudah ter-hash (panjang tidak dapat diturunkan dari
+    // hash); 0 berarti turunkan dari expectedPin legacy bila berbentuk 4-6 digit.
+    expectedPinLength: Int = 0,
     onVerifyPassword: ((String) -> Boolean)? = null,
     onVerified: () -> Unit = {},
     onDismiss: () -> Unit
@@ -71,6 +74,7 @@ fun UnifiedAuthorizationDialog(
         AuthorizationMode.PIN_OR_BIOMETRIC -> PinOrBiometricAuthContent(
             actionTitle = subtitle.ifBlank { title },
             expectedPin = expectedPin,
+            expectedPinLength = expectedPinLength,
             onVerifyPassword = onVerifyPassword,
             onVerified = onVerified,
             onDismiss = onDismiss
@@ -186,6 +190,7 @@ private fun BiometricOnlyAuthContent(
 private fun PinOrBiometricAuthContent(
     actionTitle: String,
     expectedPin: String,
+    expectedPinLength: Int = 0,
     onVerifyPassword: ((String) -> Boolean)? = null,
     onVerified: () -> Unit,
     onDismiss: () -> Unit
@@ -198,8 +203,12 @@ private fun PinOrBiometricAuthContent(
     var failedAttempts by remember { mutableIntStateOf(0) }
     var lockoutSeconds by remember { mutableIntStateOf(0) }
 
-    val pinLength = remember(expectedPin) {
-        if (expectedPin.length in 4..6 && expectedPin.all(Char::isDigit)) expectedPin.length else 6
+    val pinLength = remember(expectedPin, expectedPinLength) {
+        when {
+            expectedPinLength in 4..6 -> expectedPinLength
+            expectedPin.length in 4..6 && expectedPin.all(Char::isDigit) -> expectedPin.length
+            else -> 6
+        }
     }
 
     LaunchedEffect(lockoutSeconds) {

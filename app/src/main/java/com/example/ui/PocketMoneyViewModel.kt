@@ -226,6 +226,9 @@ class PocketMoneyViewModel(
         sharedUiState.update { it.copy(snackbarMessage = msg) }
     }
 
+    fun verifyRfidPinAndUpgrade(studentId: String, candidatePin: String): Boolean =
+        pocketMoneyRepo.verifyRfidPinAndUpgrade(studentId, candidatePin)
+
     fun resetRfidPin(studentId: String, newPin: String) {
         pocketMoneyRepo.resetRfidPin(studentId, newPin)
         sharedUiState.update { it.copy(snackbarMessage = "PIN 4-digit kartu RFID santri berhasil diperbarui!") }
