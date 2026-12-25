@@ -600,6 +600,8 @@ class SimpViewModel(
     fun checkLowBalances(context: Context? = null) = pocketMoneyViewModel.checkLowBalances(context)
     fun toggleRfidCardBlock(studentId: String, isBlocked: Boolean) = pocketMoneyViewModel.toggleRfidCardBlock(studentId, isBlocked)
     fun resetRfidPin(studentId: String, newPin: String) = pocketMoneyViewModel.resetRfidPin(studentId, newPin)
+    fun verifyRfidPinAndUpgrade(studentId: String, candidatePin: String): Boolean =
+        pocketMoneyViewModel.verifyRfidPinAndUpgrade(studentId, candidatePin)
     fun openCanteenTerminal(show: Boolean) = pocketMoneyViewModel.openCanteenTerminal(show)
     fun processCanteenTapByStudent(
         studentId: String,

@@ -16,7 +16,12 @@ data class StudentRfidCard(
     val lastSpentDate: String = "",
     val isBlocked: Boolean = false,
     val rfidUid: String = "53:A2:89:1B",
-    val pinHash: String = "1234",
+    // Hash PBKDF2 atas PIN kartu (tidak pernah plaintext). Kosong = PIN belum diatur (fail-closed:
+    // verifikasi selalu gagal) hingga wali/petugas menetapkan PIN lewat resetRfidPin.
+    val pinHash: String = "",
+    // Panjang PIN asli (4-6) yang diperlukan pad verifikasi setelah PIN di-hash; 0 = belum diketahui
+    // (data legacy: panjang diturunkan dari plaintext sebelum upgrade).
+    val pinLength: Int = 0,
     val allowCanteen: Boolean = true,
     val allowCooperative: Boolean = true,
     val allowLaundry: Boolean = true,

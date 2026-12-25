@@ -795,6 +795,9 @@ private fun SimpModalDialogsHost(
             onDismiss = { viewModel.openCanteenTerminal(false) },
             onProcessTap = { studentId, amount, items, cashier ->
                 viewModel.processCanteenTapByStudent(studentId, amount, items, cashier, context)
+            },
+            onVerifyRfidPin = { studentId, candidatePin ->
+                viewModel.verifyRfidPinAndUpgrade(studentId, candidatePin)
             }
         )
     }

@@ -43,7 +43,10 @@ fun CanteenTerminalDialog(
         amount: Long,
         items: List<CanteenOrderItem>,
         cashierName: String
-    ) -> TapTransactionResult
+    ) -> TapTransactionResult,
+    // Verifikasi PIN kartu oleh repository (termasuk upgrade plaintext legacy -> PBKDF2);
+    // null berarti dialog memverifikasi langsung terhadap pinHash tersimpan.
+    onVerifyRfidPin: ((studentId: String, candidatePin: String) -> Boolean)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
@@ -630,7 +633,7 @@ fun CanteenTerminalDialog(
                                                 color = EmeraldContainer
                                             ) {
                                                 Text(
-                                                    text = "PIN: ${selectedCard.pinHash}",
+                                                    text = if (selectedCard.pinHash.isNotBlank()) "PIN Terkonfigurasi" else "PIN Belum Diatur",
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = EmeraldPrimary,
@@ -765,6 +768,10 @@ fun CanteenTerminalDialog(
             title = "Kunci PIN & Biometrik SIMP",
             subtitle = "Otorisasi PIN/Biometrik Transaksi (${SimpRepository.formatRupiah(totalAmount)})",
             expectedPin = selectedCard?.pinHash ?: "",
+            expectedPinLength = selectedCard?.pinLength ?: 0,
+            onVerifyPassword = onVerifyRfidPin?.let { verify ->
+                { candidate: String -> selectedCard?.let { card -> verify(card.studentId, candidate) } ?: false }
+            },
             onVerified = {
                 showPinDialog = false
                 val cashierLabel = if (terminalMode == "TARIK_TUNAI_CASH") {
