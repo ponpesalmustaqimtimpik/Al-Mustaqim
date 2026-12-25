@@ -16,6 +16,8 @@ import com.example.data.model.DapurShoppingEntry
 import com.example.data.model.ExpenseCategory
 import com.example.data.model.OperationalExpense
 import com.example.util.PasswordHasher
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -347,8 +349,7 @@ object DapurSantriCalculator {
 class DapurSantriStore(context: Context) {
 
     private val appContext: Context = context.applicationContext
-    private val prefs: SharedPreferences =
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences = openDapurPrefs(appContext)
 
     private var snapshot: DapurSantriSnapshot = loadSnapshot()
     private val _uiState = MutableStateFlow(DapurSantriCalculator.buildUiState(snapshot))
@@ -952,6 +953,8 @@ class DapurSantriStore(context: Context) {
             sharedDapurCollectionRef(db).document(SHARED_CLOUD_DOCUMENT_ID)
 
         private const val PREFS_NAME = "dapur_santri_prefs"
+        private const val ENCRYPTED_PREFS_NAME = "dapur_santri_prefs_enc"
+        private const val KEY_PREFS_MIGRATED = "dapur_prefs_migrated_to_encrypted_v1"
         private const val KEY_SNAPSHOT_JSON = "dapur_snapshot_v1"
         private const val KEY_UPDATED_AT = "dapur_snapshot_updated_at"
         private const val KEY_PENDING_CLOUD_SYNC = "dapur_pending_cloud_sync"
@@ -996,8 +999,70 @@ class DapurSantriStore(context: Context) {
         }
 
         fun refreshPendingCloudSyncFlag(context: Context) {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = openDapurPrefs(context)
             _pendingCloudSyncCount.value = if (prefs.getBoolean(KEY_PENDING_CLOUD_SYNC, false)) 1 else 0
+        }
+
+        /**
+         * Membuka penyimpanan preferensi DapurSantri: EncryptedSharedPreferences (AES256-GCM)
+         * sebagai jalur utama, dengan fallback ke SharedPreferences biasa bila keystore/enkripsi
+         * tidak tersedia di perangkat (mis. unit test). Pemakai lama yang masih membaca berkas
+         * plaintext dimigrasi satu kali ke berkas terenkripsi lalu kunci plaintext dihapus;
+         * kegagalan pada langkah mana pun tidak boleh menggagalkan pembukaan store.
+         */
+        internal fun openDapurPrefs(context: Context): SharedPreferences {
+            val appContext = context.applicationContext
+            val encrypted = runCatching {
+                val masterKey = MasterKey.Builder(appContext)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    appContext,
+                    ENCRYPTED_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            }.getOrNull()
+            if (encrypted == null) {
+                return appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            }
+            migratePlainPrefsOnce(appContext, encrypted)
+            return encrypted
+        }
+
+        private fun migratePlainPrefsOnce(appContext: Context, encrypted: SharedPreferences) {
+            runCatching {
+                if (encrypted.contains(KEY_PREFS_MIGRATED)) return
+                val plain = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val keys = listOf(
+                    KEY_SNAPSHOT_JSON,
+                    KEY_UPDATED_AT,
+                    KEY_PENDING_CLOUD_SYNC,
+                    KEY_PASSWORD_HASH,
+                    KEY_FAILED_ATTEMPTS,
+                    KEY_LOCK_UNTIL_MS
+                )
+                val editor = encrypted.edit()
+                var copiedAny = false
+                for (key in keys) {
+                    if (!plain.contains(key)) continue
+                    when (val value = plain.all[key]) {
+                        is String -> editor.putString(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Boolean -> editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Float -> editor.putFloat(key, value)
+                        is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                        else -> null
+                    }
+                    copiedAny = true
+                }
+                editor.putBoolean(KEY_PREFS_MIGRATED, true).apply()
+                if (copiedAny) {
+                    plain.edit().remove(*keys.toTypedArray()).apply()
+                }
+            }
         }
 
         fun buildOperationalExpense(
