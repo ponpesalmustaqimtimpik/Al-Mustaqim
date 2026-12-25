@@ -11,6 +11,7 @@ import com.example.service.PocketMoneyNotificationType
 import com.google.firebase.auth.FirebaseAuth
 import com.example.util.PasswordHasher
 import java.security.MessageDigest
+import java.security.SecureRandom
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -67,6 +68,19 @@ class PocketMoneyRepository(
     // dan dapat diganti wali/petugas kapan saja lewat resetRfidPin.
     private fun hashRfidPin(pin: String): String = PasswordHasher.hashPbkdf2(pin.trim())
 
+    private val rfidUidSecureRandom = SecureRandom()
+
+    /**
+     * UID kartu baru dibuat acak kriptografis (4 byte, format "XX:XX:XX:XX" seperti UID fisik).
+     * Cara lama menurunkan UID dari `student.id.hashCode()` dapat ditebak siapa pun yang tahu ID
+     * santri dan rawan tabrakan antar-santri. Kartu yang sudah ada tidak disentuh (UID tersimpan
+     * di lokal/cloud tetap dipakai), generator ini hanya berlaku untuk kartu yang baru dibuat.
+     */
+    private fun generateRandomRfidUid(): String {
+        val bytes = ByteArray(4).also { rfidUidSecureRandom.nextBytes(it) }
+        return bytes.joinToString(":") { "%02X".format(it) }
+    }
+
     private fun isLegacyPlaintextRfidPin(storedPinHash: String): Boolean =
         storedPinHash.isNotBlank() && !PasswordHasher.isStoredPasswordHash(storedPinHash)
 
@@ -107,11 +121,6 @@ class PocketMoneyRepository(
         val existing = currentMap[student.id]
         if (existing != null) return existing
 
-        val hexHash = student.id.hashCode()
-        val b1 = String.format(Locale.ROOT, "%02X", (hexHash ushr 24) and 0xFF)
-        val b2 = String.format(Locale.ROOT, "%02X", (hexHash ushr 16) and 0xFF)
-        val b3 = String.format(Locale.ROOT, "%02X", (hexHash ushr 8) and 0xFF)
-        val b4 = String.format(Locale.ROOT, "%02X", hexHash and 0xFF)
         val defaultCard = StudentRfidCard(
             cardId = "RFID-2026-${student.id.takeLast(4).uppercase()}",
             studentId = student.id,
@@ -122,7 +131,7 @@ class PocketMoneyRepository(
             todaySpentAmount = 0L,
             lastSpentDate = "",
             isBlocked = false,
-            rfidUid = "$b1:$b2:$b3:$b4",
+            rfidUid = generateRandomRfidUid(),
             pinHash = hashRfidPin("1234"),
             pinLength = 4
         )
@@ -138,11 +147,6 @@ class PocketMoneyRepository(
         var modified = false
         studentsList.forEach { student ->
             if (!currentMap.containsKey(student.id)) {
-                val hexHash = student.id.hashCode()
-                val b1 = String.format(Locale.ROOT, "%02X", (hexHash ushr 24) and 0xFF)
-                val b2 = String.format(Locale.ROOT, "%02X", (hexHash ushr 16) and 0xFF)
-                val b3 = String.format(Locale.ROOT, "%02X", (hexHash ushr 8) and 0xFF)
-                val b4 = String.format(Locale.ROOT, "%02X", hexHash and 0xFF)
                 val card = StudentRfidCard(
                     cardId = "RFID-2026-${student.id.takeLast(4).uppercase()}",
                     studentId = student.id,
@@ -153,9 +157,9 @@ class PocketMoneyRepository(
                     todaySpentAmount = 0L,
                     lastSpentDate = "",
                     isBlocked = false,
-                    rfidUid = "$b1:$b2:$b3:$b4",
+                    rfidUid = generateRandomRfidUid(),
                     pinHash = hashRfidPin("1234"),
-            pinLength = 4
+                    pinLength = 4
                 )
                 currentMap[student.id] = card
                 syncRfidCardToCloud(card)

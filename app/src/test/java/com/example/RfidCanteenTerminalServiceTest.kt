@@ -39,6 +39,39 @@ class RfidCanteenTerminalServiceTest {
     }
 
     @Test
+    fun rfidUid_newCardsGetRandomWellFormedAndDistinctUids() {
+        fun sampleStudent(id: String, nis: String, name: String) = com.example.data.model.Student(
+            id = id,
+            nis = nis,
+            nisn = "",
+            fullName = name,
+            nickName = name.substringBefore(" "),
+            gender = com.example.data.model.Gender.PUTRA,
+            birthPlaceDate = "2010-01-01",
+            address = "Timpik",
+            className = "Kelas 1 Ula",
+            roomName = "Kamar Asrama",
+            halaqahGroup = "Halaqah Tahfidz",
+            guardianId = "grd_$id",
+            guardianName = "Wali $name",
+            guardianPhone = "081200000000",
+            guardianRelation = "Ayah",
+            entryYear = "2024"
+        )
+
+        val first = repository.ensureRfidCardForStudent(sampleStudent("san_uid_1", "2024.09.001", "Santri Satu"))
+        val second = repository.ensureRfidCardForStudent(sampleStudent("san_uid_2", "2024.09.002", "Santri Dua"))
+
+        val uidRegex = Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){3}$")
+        assertTrue("UID pertama tidak berformat fisik: ${first.rfidUid}", uidRegex.matches(first.rfidUid))
+        assertTrue("UID kedua tidak berformat fisik: ${second.rfidUid}", uidRegex.matches(second.rfidUid))
+        assertTrue(
+            "UID kartu baru tidak boleh sama/deterministik: ${first.rfidUid} vs ${second.rfidUid}",
+            first.rfidUid != second.rfidUid
+        )
+    }
+
+    @Test
     fun rfidPin_resetStoresPbkdf2HashAndVerifyAcceptsOnlyCorrectPin() {
         repository.resetRfidPin("san_001", "7890")
 

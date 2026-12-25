@@ -15,7 +15,8 @@ data class StudentRfidCard(
     val todaySpentAmount: Long = 0L,
     val lastSpentDate: String = "",
     val isBlocked: Boolean = false,
-    val rfidUid: String = "53:A2:89:1B",
+    // UID fisik kartu; kosong untuk representasi sementara sebelum kartu dibuat/dipasangkan.
+    val rfidUid: String = "",
     // Hash PBKDF2 atas PIN kartu (tidak pernah plaintext). Kosong = PIN belum diatur (fail-closed:
     // verifikasi selalu gagal) hingga wali/petugas menetapkan PIN lewat resetRfidPin.
     val pinHash: String = "",
