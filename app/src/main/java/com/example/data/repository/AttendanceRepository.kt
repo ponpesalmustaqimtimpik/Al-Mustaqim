@@ -1,7 +1,10 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.example.data.local.AppDatabase
 import com.example.data.local.entity.AttendanceRecordEntity
 import com.example.data.model.*
@@ -631,7 +634,7 @@ class AttendanceRepository(
     ) {
         val ctx = context?.applicationContext ?: core.appContext ?: return
         runCatching {
-            val prefs = ctx.getSharedPreferences(PERMANENT_ATTENDANCE_PREFS, Context.MODE_PRIVATE)
+            val prefs = openPermanentAttendancePrefs(ctx)
             prefs.edit()
                 .putBoolean(KEY_ATTENDANCE_WINDOW_ENABLED, settings.isEnabled)
                 .putInt(KEY_ATTENDANCE_WINDOW_MINUTES, settings.clampedDurationMinutes)
@@ -1658,7 +1661,7 @@ class AttendanceRepository(
     internal fun savePermanentAttendanceToLocal(context: Context? = core.appContext) {
         val ctx = context?.applicationContext ?: core.appContext ?: return
         runCatching {
-            val prefs = ctx.getSharedPreferences(PERMANENT_ATTENDANCE_PREFS, Context.MODE_PRIVATE)
+            val prefs = openPermanentAttendancePrefs(ctx)
             val attStatusObj = JSONObject()
             _permanentAttendanceStatuses.value.forEach { (key, status) ->
                 attStatusObj.put(key, status.name)
@@ -1699,7 +1702,7 @@ class AttendanceRepository(
     internal fun clearPermanentAttendanceLocal(context: Context? = core.appContext) {
         val ctx = context?.applicationContext ?: core.appContext ?: return
         runCatching {
-            ctx.getSharedPreferences(PERMANENT_ATTENDANCE_PREFS, Context.MODE_PRIVATE)
+            openPermanentAttendancePrefs(ctx)
                 .edit()
                 .remove(KEY_PERMANENT_ATTENDANCE_STATUSES)
                 .remove(KEY_PERMANENT_MADIN_STATUSES)
@@ -1712,7 +1715,7 @@ class AttendanceRepository(
 
     internal fun loadPermanentAttendanceFromLocal(context: Context) {
         runCatching {
-            val prefs = context.applicationContext.getSharedPreferences(PERMANENT_ATTENDANCE_PREFS, Context.MODE_PRIVATE)
+            val prefs = openPermanentAttendancePrefs(context)
             val attStatusRaw = prefs.getString(KEY_PERMANENT_ATTENDANCE_STATUSES, null)
             if (!attStatusRaw.isNullOrBlank()) {
                 val obj = JSONObject(attStatusRaw)
@@ -2456,5 +2459,73 @@ class AttendanceRepository(
         private const val KEY_ATTENDANCE_WINDOW_ENABLED = "attendance_window_enabled"
         private const val KEY_ATTENDANCE_WINDOW_MINUTES = "attendance_window_duration_minutes"
         private const val KEY_ATTENDANCE_WINDOW_ADMIN_OVERRIDE = "attendance_window_admin_override"
+        private const val PERMANENT_ATTENDANCE_PREFS_ENC = "simp_permanent_attendance_prefs_enc"
+        private const val KEY_ATTENDANCE_PREFS_MIGRATED = "simp_permanent_attendance_prefs_migrated_v1"
+        private val PERMANENT_ATTENDANCE_KEYS = listOf(
+            KEY_PERMANENT_ATTENDANCE_STATUSES,
+            KEY_PERMANENT_MADIN_STATUSES,
+            KEY_LOCAL_MADIN_RECORDS,
+            KEY_ATTENDANCE_WINDOW_ENABLED,
+            KEY_ATTENDANCE_WINDOW_MINUTES,
+            KEY_ATTENDANCE_WINDOW_ADMIN_OVERRIDE
+        )
+
+        /**
+         * Membuka penyimpanan presensi permanen: EncryptedSharedPreferences sebagai jalur
+         * utama (berisi JSON catatan madin: nama santri, kelas, guru, status, tanggal), dengan
+         * fallback ke SharedPreferences biasa bila keystore tidak tersedia (mis. unit test JVM).
+         * Data plaintext lama dimigrasi satu kali lalu kunci plaintext dihapus; kegagalan pada
+         * langkah mana pun tidak menggagalkan pembukaan store.
+         */
+        internal fun openPermanentAttendancePrefs(context: Context): SharedPreferences {
+            val appContext = context.applicationContext
+            val encrypted = runCatching {
+                val masterKey = MasterKey.Builder(appContext)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    appContext,
+                    PERMANENT_ATTENDANCE_PREFS_ENC,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            }.getOrNull()
+            if (encrypted == null) {
+                return appContext.getSharedPreferences(PERMANENT_ATTENDANCE_PREFS, Context.MODE_PRIVATE)
+            }
+            migratePlainAttendancePrefsOnce(appContext, encrypted)
+            return encrypted
+        }
+
+        private fun migratePlainAttendancePrefsOnce(appContext: Context, encrypted: SharedPreferences) {
+            runCatching {
+                if (encrypted.contains(KEY_ATTENDANCE_PREFS_MIGRATED)) return
+                val plain = appContext.getSharedPreferences(PERMANENT_ATTENDANCE_PREFS, Context.MODE_PRIVATE)
+                val editor = encrypted.edit()
+                var copiedAny = false
+                for (key in PERMANENT_ATTENDANCE_KEYS) {
+                    if (!plain.contains(key)) continue
+                    when (val value = plain.all[key]) {
+                        is String -> editor.putString(key, value)
+                        is Boolean -> editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Float -> editor.putFloat(key, value)
+                        is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                        else -> null
+                    }
+                    copiedAny = true
+                }
+                editor.putBoolean(KEY_ATTENDANCE_PREFS_MIGRATED, true).apply()
+                if (copiedAny) {
+                    val plainEditor = plain.edit()
+                    for (key in PERMANENT_ATTENDANCE_KEYS) {
+                        plainEditor.remove(key)
+                    }
+                    plainEditor.apply()
+                }
+            }
+        }
     }
 }
