@@ -149,16 +149,23 @@ class AppDatabaseMigrationTest {
             listOf(
                 minimalSantriCreate,
                 sentinelSantriInsert,
-                "CREATE TABLE `pocket_money_transactions` (`id` TEXT NOT NULL, PRIMARY KEY(`id`))",
-                "CREATE TABLE `invoices` (`id` TEXT NOT NULL, PRIMARY KEY(`id`))",
-                "CREATE TABLE `attendance_records` (`id` TEXT NOT NULL, PRIMARY KEY(`id`))"
+                // Tabel-tabel ini dibuat oleh MIGRATION_3_4 yang sudah menyertakan `updated_at`;
+                // MIGRATION_4_5 karenanya hanya menambahkan `is_synced` ke ketiganya.
+                "CREATE TABLE `pocket_money_transactions` (`id` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                "CREATE TABLE `invoices` (`id` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                "CREATE TABLE `attendance_records` (`id` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))"
             )
         )
         val db = openMigrated(path, 5) { AppDatabase.MIGRATION_4_5.migrate(it) }
 
-        for (table in listOf("santri", "pocket_money_transactions", "invoices", "attendance_records")) {
+        // `santri` memperoleh updated_at sekaligus is_synced dari migrasi ini.
+        val santriColumns = columnsOf(db, "santri")
+        assertTrue("santri.updated_at harus ada", "updated_at" in santriColumns)
+        assertTrue("santri.is_synced harus ada", "is_synced" in santriColumns)
+        // Ketiga tabel lain mempertahankan updated_at bawaan skema 3->4 dan memperoleh is_synced.
+        for (table in listOf("pocket_money_transactions", "invoices", "attendance_records")) {
             val columns = columnsOf(db, table)
-            assertTrue("$table.updated_at harus ada", "updated_at" in columns)
+            assertTrue("$table.updated_at harus tetap ada", "updated_at" in columns)
             assertTrue("$table.is_synced harus ada", "is_synced" in columns)
         }
         assertEquals(
