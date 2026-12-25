@@ -75,7 +75,7 @@ class SimpRepository {
     val sampleUsers = listOf(
         UserProfile(
             id = "usr_superadmin",
-            email = "ponpesalmustaqimtimpik@gmail.com",
+            email = UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
             name = "Ust. widodo",
             phone = "0857-0022-0282",
             role = UserRole.SUPER_ADMIN,
@@ -2513,7 +2513,7 @@ class SimpRepository {
                     ConnectedSyncDevice(
                         deviceId = devId,
                         deviceName = devName,
-                        accountEmail = doc.getString("accountEmail") ?: "ponpesalmustaqimtimpik@gmail.com",
+                        accountEmail = doc.getString("accountEmail") ?: UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
                         userRole = doc.getString("userRole") ?: "Pengurus",
                         lastSyncedAt = doc.getString("lastSyncedAt") ?: "Baru saja"
                     )

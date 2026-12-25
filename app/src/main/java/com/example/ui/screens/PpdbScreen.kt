@@ -54,6 +54,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.*
 import com.example.data.repository.PpdbRepository
+import com.example.data.repository.UnifiedCloudConfig
 import com.example.data.repository.SimpRepository
 import com.example.ui.components.PesantrenKopSuratHeader
 import com.example.ui.theme.*
@@ -1906,7 +1907,7 @@ private fun PpdbDigitalTrackingResultCard(
                     onClick = {
                         launchEmailClient(
                             context = context,
-                            emailAddress = "ponpesalmustaqimtimpik@gmail.com",
+                            emailAddress = UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
                             subject = "Konfirmasi Status PPDB ${currentApplicant.registrationNumber} - ${currentApplicant.fullName}"
                         )
                     },
@@ -2612,7 +2613,7 @@ fun PpdbRegistrationCardDialog(
                             color = TextBoneWhite
                         )
                         Text(
-                            text = "• Email: ponpesalmustaqimtimpik@gmail.com",
+                            text = "• Email: ${UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL}",
                             fontSize = 9.5.sp,
                             color = DanaBlue
                         )

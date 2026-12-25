@@ -645,7 +645,7 @@ class PpdbRepository(
             • Pengurus / Kepala MTsT (Ust. H. Widodo): 0857-0022-0282
             • Sekretaris PPDB (Usth. Nova): 0881-0368-15670
             • Bendahara PPDB (Usth. Siti Munawaroh): 0813-9012-3456
-            • Email Resmi: ponpesalmustaqimtimpik@gmail.com
+            • Email Resmi: ${UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL}
 
             Wassalamu'alaikum Wr. Wb.
         """.trimIndent()
@@ -718,7 +718,7 @@ class PpdbRepository(
             *Kontak Sekretariat & Layanan Daftar Ulang:*
             • Pengurus Pesantren (Ust. H. Widodo): 0857-0022-0282
             • Sekretaris PPDB (Usth. Nova): 0881-0368-15670
-            • Email Resmi: ponpesalmustaqimtimpik@gmail.com
+            • Email Resmi: ${UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL}
 
             Wassalamu'alaikum Wr. Wb.
         """.trimIndent()
@@ -998,7 +998,7 @@ class PpdbRepository(
                 name = "Email Resmi Pondok Pesantren",
                 roleOrTitle = "Surat Resmi & Administrasi Umum",
                 category = PpdbContactCategory.LAYANAN_EMAIL,
-                email = "ponpesalmustaqimtimpik@gmail.com",
+                email = UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
                 description = "Kirim berkas digital, surat rekomendasi beasiswa & surat permohonan"
             ),
             PpdbContactPerson(
@@ -1015,7 +1015,7 @@ class PpdbRepository(
                 roleOrTitle = "Dsn. Timpik RT 02/RW 01, Kec. Susukan, Kab. Semarang, Jawa Tengah 50777",
                 category = PpdbContactCategory.KANTOR_SEKRETARIAT,
                 phone = "0857-0022-0282",
-                email = "ponpesalmustaqimtimpik@gmail.com",
+                email = UnifiedCloudConfig.CANONICAL_CLOUD_ACCOUNT_EMAIL,
                 description = "Buka setiap hari pukul 07.30 - 16.30 WIB (Sabtu-Ahad tetap melayani formulir & survei asrama)"
             )
         )
