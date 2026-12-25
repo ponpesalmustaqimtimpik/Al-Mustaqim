@@ -24,51 +24,17 @@ jobs:
 
       # google-services.json is not committed; the google-services plugin
       # needs a file to generate default_web_client_id (referenced by
-      # FirestoreAccountSyncDialog). Values are dummies for CI compile only.
+      # FirestoreAccountSyncDialog). The example file ships dummy values
+      # for compile-time only (same template developers copy locally).
       - name: Provide dummy google-services.json for CI
-        run: |
-          cat > app/google-services.json <<'EOF'
-          {
-            "project_info": {
-              "project_number": "123456789012",
-              "project_id": "niswa-simp-ci-dummy",
-              "storage_bucket": "niswa-simp-ci-dummy.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:123456789012:android:0123456789abcdef0123456789ab",
-                  "android_client_info": {
-                    "package_name": "com.aistudio.simpalmustaqim.kmpzqt"
-                  }
-                },
-                "oauth_client": [
-                  {
-                    "client_id": "123456789012-ci-dummy-client-id.apps.googleusercontent.com",
-                    "client_type": 3
-                  }
-                ],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyCI_DUMMY_KEY_NOT_A_REAL_SECRET_000"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
+        run: cp app/google-services.example.json app/google-services.json
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --console=plain
+
 
   android-release:
     runs-on: ubuntu-latest
@@ -101,45 +67,9 @@ jobs:
           -keypass ci-smoke-password
           -dname "CN=CI Smoke Test"
 
-      # Same dummy google-services.json as the android job (compile-time only).
+      # Same dummy google-services.json template as the android job.
       - name: Provide dummy google-services.json for CI
-        run: |
-          cat > app/google-services.json <<'EOF'
-          {
-            "project_info": {
-              "project_number": "123456789012",
-              "project_id": "niswa-simp-ci-dummy",
-              "storage_bucket": "niswa-simp-ci-dummy.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:123456789012:android:0123456789abcdef0123456789ab",
-                  "android_client_info": {
-                    "package_name": "com.aistudio.simpalmustaqim.kmpzqt"
-                  }
-                },
-                "oauth_client": [
-                  {
-                    "client_id": "123456789012-ci-dummy-client-id.apps.googleusercontent.com",
-                    "client_type": 3
-                  }
-                ],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyCI_DUMMY_KEY_NOT_A_REAL_SECRET_000"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
+        run: cp app/google-services.example.json app/google-services.json
 
       - name: Assemble release (R8 smoke build)
         env:
