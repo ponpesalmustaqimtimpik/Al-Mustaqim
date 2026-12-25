@@ -39,6 +39,7 @@ jobs:
       # Upload them so the current version can be committed to the repo, and
       # print the v7 schema into the log as a fallback import channel.
       - name: Upload Room schemas
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: room-schemas
@@ -46,6 +47,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Print Room schema for repo import
+        if: always()
         run: |
           echo "ROOM_SCHEMA_BEGIN"
           cat app/schemas/com.example.data.local.AppDatabase/7.json
