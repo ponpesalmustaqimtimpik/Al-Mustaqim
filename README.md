@@ -52,8 +52,18 @@ Agar clone/import baru langsung bisa dikompilasi:
    File asli **tidak pernah di-commit** (sudah tercantum di `.gitignore`).
 3. Tanpa `.env`, build memakai `.env.example` sebagai fallback (plugin
    *secrets-gradle*); isi `.env` asli untuk pembayaran Midtrans sungguhan.
-4. Deploy backend tetap lewat Firebase CLI: `firebase deploy --only functions`
-   dan `firebase deploy --only firestore:rules`.
+4. Deploy backend lewat Firebase CLI: `firebase deploy --only functions`
+   dan `firebase deploy --only firestore:rules`. Build TypeScript functions
+   dijalankan otomatis oleh `predeploy` di `firebase.json`.
+   **Alternatif via GitHub Actions** (manual, tidak pernah otomatis saat push):
+   sekali saja admin menjalankan `firebase login:ci` lalu menyimpan tokennya
+   sebagai secret repository `FIREBASE_TOKEN` (Settings → Secrets and variables
+   → Actions), kemudian deploy dipicu dari tab **Actions → Deploy Firebase
+   (manual) → Run workflow** dengan mengisi project ID asli (field `project_id`
+   pada `google-services.json` asli; repo ini sengaja tidak memakai `.firebaserc`)
+   dan memilih target (`functions`, `firestore:rules`, `storage:rules`, atau `all`).
+   Token CI Firebase memberi hak deploy ke project — perlakukan seperti kredensial
+   produksi dan jangan pernah di-commit.
 
 ## Catatan Keamanan Penting
 
