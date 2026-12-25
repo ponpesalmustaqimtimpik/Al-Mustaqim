@@ -1060,7 +1060,11 @@ class DapurSantriStore(context: Context) {
                 }
                 editor.putBoolean(KEY_PREFS_MIGRATED, true).apply()
                 if (copiedAny) {
-                    plain.edit().remove(*keys.toTypedArray()).apply()
+                    val plainEditor = plain.edit()
+                    for (key in keys) {
+                        plainEditor.remove(key)
+                    }
+                    plainEditor.apply()
                 }
             }
         }
