@@ -337,8 +337,13 @@ test("Leave requests: Wali/Santri/Pengurus can create; only Pengurus & Admin can
   await assertSucceeds(adminDb.collection("leave_requests").doc("lev_02").update({ status: "REJECTED" }));
 
   // Single unified institutional Cloud account (ponpesalmustaqimtimpik@gmail.com) works for all roles on one database
+  // Mirror a real Google-issued token: the bootstrap Super Admin rule
+  // requires the verified institutional email.
   const unifiedCloudDb = testEnv
-    .authenticatedContext("unified_cloud_device", { email: "ponpesalmustaqimtimpik@gmail.com" })
+    .authenticatedContext("unified_cloud_device", {
+      email: "ponpesalmustaqimtimpik@gmail.com",
+      email_verified: true,
+    })
     .firestore();
   await assertSucceeds(unifiedCloudDb.collection("leave_requests").doc("lev_unified").set({ ...payload, id: "lev_unified" }));
   await assertSucceeds(unifiedCloudDb.collection("leave_requests").doc("lev_unified").get());
