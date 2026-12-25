@@ -252,13 +252,15 @@ class AppDatabaseMigrationTest {
             "tbl_setoran_harian",
             "tbl_diskusi_privat"
         )
-        Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-            .use { db ->
-                val sqlite = db.openHelper.writableDatabase
-                val missing = expectedTables.filterNot { tableExists(sqlite, it) }
-                assertTrue("Tabel entitas hilang dari skema saat ini: $missing", missing.isEmpty())
-            }
+        try {
+            val sqlite = db.openHelper.writableDatabase
+            val missing = expectedTables.filterNot { tableExists(sqlite, it) }
+            assertTrue("Tabel entitas hilang dari skema saat ini: $missing", missing.isEmpty())
+        } finally {
+            db.close()
+        }
     }
 }
