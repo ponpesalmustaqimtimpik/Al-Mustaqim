@@ -36,8 +36,18 @@ jobs:
         run: ./gradlew :app:lintDebug --console=plain
 
       # Room schemas are generated at build time (app/schemas/.../<version>.json).
-      # Upload them so the current version can be committed to the repo, and
-      # print the v7 schema into the log as a fallback import channel.
+      # The schemaLocation dir is outside build outputs, so a FROM-CACHE KSP
+      # task may skip writing it; force KSP to really run (--rerun-tasks), then
+      # print whatever schema files exist into the log and upload them as an
+      # artifact so the current version can be committed to the repo.
+      - name: Generate and print Room schema for repo import
+        if: always()
+        run: |
+          ./gradlew :app:kspDebugKotlin --rerun-tasks --console=plain
+          echo "ROOM_SCHEMA_BEGIN"
+          find app/schemas -type f -print -exec cat {} \; 2>/dev/null || true
+          echo "ROOM_SCHEMA_END"
+
       - name: Upload Room schemas
         if: always()
         uses: actions/upload-artifact@v4
@@ -45,13 +55,6 @@ jobs:
           name: room-schemas
           path: app/schemas/
           if-no-files-found: warn
-
-      - name: Print Room schema for repo import
-        if: always()
-        run: |
-          echo "ROOM_SCHEMA_BEGIN"
-          cat app/schemas/com.example.data.local.AppDatabase/7.json
-          echo "ROOM_SCHEMA_END"
 
   android-release:
     runs-on: ubuntu-latest
